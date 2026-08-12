@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LocoTunes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --void:#0a0e17;
+    --panel:#121826;
+    --panel-2:#161d2d;
+    --ring:#2a3547;
+    --signal:#45e8c4;
+    --signal-dim:rgba(69,232,196,0.25);
+    --alert:#ff7a59;
+    --alert-dim:rgba(255,122,89,0.25);
+    --text-hi:#eaf0f5;
+    --text-mid:#a9b4c4;
+    --text-mute:#6b7688;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:radial-gradient(ellipse at 50% -10%, #0f1626 0%, var(--void) 55%), var(--void);
+    color:var(--text-hi);
+    font-family:'Inter',sans-serif;
+    min-height:100vh;
+    display:flex; align-items:flex-start; justify-content:center;
+    padding:32px 16px 140px;
+  }
+  
+  /* Top Nav / Auth */
+  .top-nav { width: 100%; display: flex; justify-content: flex-end; z-index: 10;}
+  .auth-btn { background: var(--panel-2); border: 1px solid var(--ring); color: var(--text-hi); padding: 6px 12px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; transition: border-color 0.2s;}
+  .auth-btn:hover { border-color: var(--signal); }
+  .auth-avatar { width: 16px; height: 16px; border-radius: 50%; background: var(--signal); display: none; }
+
+  .console{ width:100%; max-width:480px; display:flex; flex-direction:column; gap:18px; position: relative;}
+  header{ text-align:center; }
+  .eyebrow{ font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:0.18em; text-transform:uppercase; color:var(--signal); opacity:0.85; }
+  h1{ font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:26px; margin:6px 0 4px; letter-spacing:-0.01em; }
+  .sub{ color:var(--text-mid); font-size:13px; line-height:1.5; max-width:370px; margin:0 auto; }
+
+  .sonar-wrap{ position:relative; width:100%; aspect-ratio:1/1; max-width:360px; margin:2px auto 0; }
+  svg.sonar{ width:100%; height:100%; display:block; overflow:visible; }
+  .ring{ fill:none; stroke:var(--ring); stroke-width:1; }
+  .ring.pulse{ animation:pulse 3.2s ease-out infinite; transform-origin:center; }
+  @keyframes pulse{ 0%{ stroke:var(--signal-dim); stroke-width:1.4; } 70%{ stroke:transparent; } 100%{ stroke:transparent; } }
+  .crosshair{ stroke:var(--ring); stroke-width:1; stroke-dasharray: 4 4; }
+  .head-icon{ fill:var(--panel-2); stroke:var(--text-mute); stroke-width:1.2; }
+  .head-nose{ fill:var(--text-mute); }
+  
+  .source-dot{ fill:var(--signal); filter:drop-shadow(0 0 8px var(--signal)); transition: r 0.1s; }
+  .source-trail{ fill:var(--signal); opacity:0.12; transition: r 0.1s; }
+  
+  .cam-badge{ position:absolute; top:8px; right:8px; width:60px; height:60px; border-radius:50%; overflow:hidden; border:2px solid var(--ring); background:var(--panel); z-index: 10; }
+  .cam-badge.live{ border-color:var(--alert); box-shadow:0 0 0 3px var(--alert-dim); }
+  .cam-badge video{ width:100%; height:100%; object-fit:cover; transform:scaleX(-1); opacity:0.9; }
+  .face-flag{ position:absolute; bottom:8px; left:8px; font-family:'JetBrains Mono',monospace; font-size:10px; padding:3px 7px; border-radius:6px; background:var(--panel-2); border:1px solid var(--ring); color:var(--text-mute); z-index: 10;}
+  .face-flag.ok{ color:var(--signal); border-color:var(--signal); }
+  .face-flag.bad{ color:var(--alert); border-color:var(--alert); }
+
+  .readout{ display:flex; justify-content:center; gap:20px; font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--text-mid); margin-top:4px; }
+  .readout b{ color:var(--signal); font-weight:500; }
+
+  .panel{ background:var(--panel); border:1px solid var(--ring); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:13px; }
+  .status-line{ font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--text-mute); display:flex; align-items:center; gap:8px; min-height:16px; }
+  .dot-led{ width:7px; height:7px; border-radius:50%; background:var(--text-mute); flex:none; }
+  .dot-led.ok{ background:var(--signal); box-shadow:0 0 6px var(--signal); }
+  .dot-led.bad{ background:var(--alert); box-shadow:0 0 6px var(--alert); }
+
+  .section-label{ font-size:11px; letter-spacing:0.08em; text-transform:uppercase; color:var(--text-mute); margin-bottom:-4px; }
+  .row{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  
+  button, .file-btn, select, input[type=text]{
+    font-family:'Inter',sans-serif; font-weight:600; font-size:12.5px;
+    border:1px solid var(--ring); background:var(--panel-2); color:var(--text-hi);
+    padding:9px 12px; border-radius:9px; cursor:pointer; transition:border-color .15s, background .15s;
+  }
+  input[type=text]{ cursor:text; flex:1; }
+  select { appearance: none; padding-right: 28px; background: url("data:image/svg+xml;utf8,<svg fill='%23a9b4c4' height='24' viewBox='0 0 24 24' width='24' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>") no-repeat right 4px center; background-color: var(--panel-2); }
+  button:hover, .file-btn:hover, select:hover, input[type=text]:hover{ border-color:var(--signal); }
+  button:focus-visible, .file-btn:focus-visible, select:focus-visible, input:focus-visible{ outline:2px solid var(--signal); outline-offset:2px; }
+  
+  button.primary{ background:var(--signal); color:#06231b; border-color:var(--signal); }
+  button.primary:hover{ background:#5ff0d2; }
+  button.active{ border-color:var(--signal); color:var(--signal); }
+  button:disabled{ opacity:0.4; cursor:not-allowed; }
+  input[type=file]{ display:none; }
+
+  .mode-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .mode-grid button{ text-align:left; }
+  .mode-grid button small{ display:block; font-weight:400; color:var(--text-mute); font-size:10.5px; margin-top:2px; }
+  .mode-grid button.active small{ color:var(--signal); opacity:0.8; }
+
+  .field{ display:flex; flex-direction:column; gap:6px; }
+  .field label{ font-size:12px; color:var(--text-mid); display:flex; justify-content:space-between; }
+  .field label span.val{ font-family:'JetBrains Mono',monospace; color:var(--signal); }
+  input[type=range]{ width:100%; accent-color:var(--signal); }
+  
+  /* Tabs for Audio Source */
+  .tabs{ display:flex; border-bottom:1px solid var(--ring); margin-bottom:4px; }
+  .tab-btn{ flex:1; background:transparent; border:none; border-bottom:2px solid transparent; border-radius:0; padding:8px; color:var(--text-mid); }
+  .tab-btn.active{ border-color:var(--signal); color:var(--signal); }
+
+  /* Queue Box */
+  .queue-container{ max-height:140px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; margin-top:4px; }
+  .queue-item{ display:flex; justify-content:space-between; align-items:center; background:var(--panel-2); padding:8px 10px; border-radius:6px; font-size:11.5px; font-family:'JetBrains Mono',monospace; border:1px solid transparent; cursor:pointer;}
+  .queue-item.playing{ border-color:var(--signal); color:var(--signal); }
+  .queue-item.error{ border-color:var(--alert); color:var(--alert); }
+  .queue-item span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:280px; }
+  .queue-rm{ border:none; background:transparent; color:var(--alert); cursor:pointer; padding:2px 6px; }
+
+  /* BOTTOM PLAYER OVERLAY */
+  .player-overlay{
+    position:fixed; bottom:0; left:0; width:100%;
+    background:rgba(18, 24, 38, 0.94); backdrop-filter:blur(10px);
+    border-top:1px solid var(--ring);
+    padding:16px 24px 20px;
+    display:flex; flex-direction:column; align-items:center; gap:12px;
+    z-index:100;
+  }
+  .visualizer-canvas{ width:100%; max-width:480px; height:50px; display:block; }
+  .progress-wrap{ width:100%; max-width:480px; display:flex; align-items:center; gap:10px; font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--text-mute); }
+  .progress-bar{ flex:1; height:6px; background:var(--panel-2); border-radius:3px; cursor:pointer; position:relative; overflow:hidden; border:1px solid var(--ring); }
+  .progress-fill{ height:100%; width:0%; background:var(--signal); transition:width 0.1s linear; }
+  
+  .controls-row{ display:flex; align-items:center; gap:16px; justify-content: center; width: 100%; max-width: 480px;}
+  .ctrl-btn{ border:none; background:var(--panel-2); color:var(--text-hi); width:36px; height:36px; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; border:1px solid var(--ring); }
+  .ctrl-btn.main{ width:48px; height:48px; background:var(--signal); color:#06231b; font-size:16px; }
+  .ctrl-btn:hover{ border-color:var(--signal); }
+
+  footer{ text-align:center; font-size:11.5px; color:var(--text-mute); line-height:1.6; margin-top:8px; }
+</style>
+</head>
+<body>
+
+<div class="console">
+  <!-- Nav is now INSIDE the console to fix the layout -->
+  <div class="top-nav">
+    <button class="auth-btn" id="btnAuth">
+      <div class="auth-avatar" id="authAvatar"></div>
+      <span id="authText">Sign in with Google</span>
+    </button>
+  </div>
+
+  <header>
+    <div class="eyebrow">LocoTunes</div>
+    <h1>Spherical Spatial Sound.</h1>
+    <p class="sub">Turn your head to move sound around the room. Import tracks to build your 3D spatial playlist.</p>
+  </header>
+
+  <div class="sonar-wrap" id="sonarWrap">
+    <svg class="sonar" viewBox="0 0 200 200">
+      <circle class="ring pulse" cx="100" cy="100" r="94"/>
+      <circle class="ring" cx="100" cy="100" r="94"/>
+      <circle class="ring" cx="100" cy="100" r="64"/>
+      <circle class="ring" cx="100" cy="100" r="34"/>
+      <line class="crosshair" x1="100" y1="-20" x2="100" y2="220"/>
+      <line class="crosshair" x1="-20" y1="100" x2="220" y2="100"/>
+      <ellipse class="head-icon" cx="100" cy="100" rx="16" ry="19"/>
+      <polygon class="head-nose" points="100,90 96,100 104,100"/>
+      <circle id="trail" class="source-trail" cx="100" cy="30" r="12"/>
+      <circle id="dot" class="source-dot" cx="100" cy="30" r="6"/>
+    </svg>
+    <div class="cam-badge" id="camBadge"><video id="video" autoplay muted playsinline></video></div>
+    <div class="face-flag" id="faceFlag">camera off</div>
+  </div>
+
+  <div class="readout">
+    <span>X: <b id="xVal">0.0</b></span>
+    <span>Y: <b id="yVal">0.0</b></span>
+    <span>Z: <b id="zVal">-2.0</b></span>
+  </div>
+
+  <div class="panel">
+    <div class="status-line"><span class="dot-led" id="led"></span><span id="statusText">Idle — load a track and pick a mode.</span></div>
+
+    <div class="section-label">Mode</div>
+    <div class="mode-grid">
+      <button id="modeTrack" class="active">Head Tracking<small>camera-driven (Up/Down/L/R)</small></button>
+      <button id="modeManual">Manual Drag<small>mouse-driven</small></button>
+      <button id="modeOrbit">Auto Orbit<small>algorithmic movement</small></button>
+    </div>
+    
+    <div class="row" id="spatialOptions" style="display:none; padding-bottom: 4px;">
+      <span style="font-size:12px; color:var(--text-mute);">Dimensions:</span>
+      <select id="orbitType">
+        <option value="2d">2D (Left / Right only)</option>
+        <option value="4d">4D (Flat circle / Depth)</option>
+        <option value="8d" selected>8D (Spherical: Up/Down/Depth)</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <button id="startCam">Start Camera</button>
+      <button id="stopCam" disabled>Stop Camera</button>
+      <button id="recenter" disabled>Recenter Head</button>
+    </div>
+
+    <div class="section-label" style="margin-top:6px;">Add Music to Queue</div>
+    <div class="tabs">
+      <button class="tab-btn active" id="tabLocal">Local File</button>
+      <button class="tab-btn" id="tabUrl">Stream / Playlist URL</button>
+    </div>
+
+    <div id="localInputWrap" class="row">
+      <label class="file-btn" for="fileInput">Browse Computer</label>
+      <input type="file" id="fileInput" accept="audio/*" multiple>
+      <span id="localFileName" style="font-size:12px; color:var(--text-mute);">No file selected</span>
+    </div>
+
+    <div id="urlInputWrap" class="row" style="display:none;">
+      <input type="text" id="urlInput" placeholder="Paste YouTube link or Spotify Playlist URL...">
+    </div>
+
+    <div class="row" id="queueActionsWrap" style="margin-top:2px;">
+      <button id="btnPlayNow" class="primary" style="display:none;">Play Now</button>
+      <button id="btnPlayNext" style="display:none;">Play Next</button>
+      <button id="btnAddQueue" style="display:none;">Add in Queue</button>
+    </div>
+
+    <div class="section-label" style="margin-top:6px;">Current Playlist</div>
+    <div class="queue-container" id="queueList">
+      <div style="font-size:12px; color:var(--text-mute); padding:6px;">Queue is empty.</div>
+    </div>
+
+    <div class="field" style="margin-top:6px;">
+      <label for="sens">Movement Scale (Distance) <span class="val" id="sensVal">3x</span></label>
+      <input type="range" id="sens" min="1" max="10" step="0.5" value="3">
+    </div>
+    <div class="field">
+      <label for="speed">Auto Orbit Speed <span class="val" id="speedVal">1.0x</span></label>
+      <input type="range" id="speed" min="0.2" max="3" step="0.1" value="1">
+    </div>
+  </div>
+</div>
+
+<div class="player-overlay">
+  <canvas class="visualizer-canvas" id="visCanvas" width="480" height="50"></canvas>
+  <div class="progress-wrap">
+    <span id="timeCurrent">0:00</span>
+    <div class="progress-bar" id="progressBar">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+    <span id="timeTotal">0:00</span>
+  </div>
+  <div class="controls-row">
+    <button class="ctrl-btn" id="btnPrev" title="Previous">&#9664;&#9664;</button>
+    <button class="ctrl-btn main" id="btnTogglePlay" title="Play/Pause">&#9654;</button>
+    <button class="ctrl-btn" id="btnNext" title="Next">&#9654;&#9654;</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js"></script>
+<script>
+(function(){
+  const video = document.getElementById('video');
+  const camBadge = document.getElementById('camBadge');
+  const faceFlag = document.getElementById('faceFlag');
+  const statusText = document.getElementById('statusText');
+  const led = document.getElementById('led');
+  
+  const startCamBtn = document.getElementById('startCam');
+  const stopCamBtn = document.getElementById('stopCam');
+  const recenterBtn = document.getElementById('recenter');
+  
+  const tabLocal = document.getElementById('tabLocal');
+  const tabUrl = document.getElementById('tabUrl');
+  const localInputWrap = document.getElementById('localInputWrap');
+  const urlInputWrap = document.getElementById('urlInputWrap');
+  const fileInput = document.getElementById('fileInput');
+  const localFileName = document.getElementById('localFileName');
+  const urlInput = document.getElementById('urlInput');
+  
+  const btnPlayNow = document.getElementById('btnPlayNow');
+  const btnPlayNext = document.getElementById('btnPlayNext');
+  const btnAddQueue = document.getElementById('btnAddQueue');
+  const queueListEl = document.getElementById('queueList');
+  
+  const visCanvas = document.getElementById('visCanvas');
+  const canvasCtx = visCanvas.getContext('2d');
+  const timeCurrentEl = document.getElementById('timeCurrent');
+  const timeTotalEl = document.getElementById('timeTotal');
+  const progressBar = document.getElementById('progressBar');
+  const progressFill = document.getElementById('progressFill');
+  
+  const btnPrev = document.getElementById('btnPrev');
+  const btnTogglePlay = document.getElementById('btnTogglePlay');
+  const btnNext = document.getElementById('btnNext');
+  
+  const sensSlider = document.getElementById('sens');
+  const sensVal = document.getElementById('sensVal');
+  const speedSlider = document.getElementById('speed');
+  const speedVal = document.getElementById('speedVal');
+  
+  const dot = document.getElementById('dot');
+  const trail = document.getElementById('trail');
+  const xValEl = document.getElementById('xVal');
+  const yValEl = document.getElementById('yVal');
+  const zValEl = document.getElementById('zVal');
+  
+  const modeTrackBtn = document.getElementById('modeTrack');
+  const modeManualBtn = document.getElementById('modeManual');
+  const modeOrbitBtn = document.getElementById('modeOrbit');
+  const spatialOptions = document.getElementById('spatialOptions');
+  const orbitType = document.getElementById('orbitType');
+  const sonarWrap = document.getElementById('sonarWrap');
+
+  const btnAuth = document.getElementById('btnAuth');
+  const authText = document.getElementById('authText');
+  const authAvatar = document.getElementById('authAvatar');
+
+  // Core Spatial Variables
+  let mode = 'track';
+  let clockT = 0;
+  let targetX = 0, targetY = 0, targetZ = -2;
+  let smX = 0, smY = 0, smZ = -2;
+  let baselineYaw = 0, baselinePitch = 0;
+  let lastRawYaw = 0, lastRawPitch = 0;
+  let modelsReady = false, camReady = false;
+  let stream = null;
+  
+  let audioCtx, srcNode, panner, analyser, masterGain, audioEl;
+  let playlist = [];
+  let currentIndex = -1;
+  let pendingTracks = []; 
+  
+  function setStatus(msg, state){
+    statusText.textContent = msg;
+    led.className = 'dot-led' + (state ? ' ' + state : '');
+  }
+  function setFaceFlag(msg, state){
+    faceFlag.textContent = msg;
+    faceFlag.className = 'face-flag' + (state ? ' ' + state : '');
+  }
+
+  function setMode(next){
+    mode = next;
+    [modeTrackBtn, modeManualBtn, modeOrbitBtn].forEach(b => b.classList.remove('active'));
+    ({track: modeTrackBtn, manual: modeManualBtn, orbit: modeOrbitBtn}[next]).classList.add('active');
+    
+    spatialOptions.style.display = (next === 'orbit' || next === 'manual') ? 'flex' : 'none';
+    if(next === 'track' && !camReady){
+      setStatus('Head Tracking selected — click Start Camera.', null);
+    }
+  }
+  modeTrackBtn.onclick = () => setMode('track');
+  modeManualBtn.onclick = () => setMode('manual');
+  modeOrbitBtn.onclick = () => setMode('orbit');
+
+  sensSlider.oninput = () => sensVal.textContent = sensSlider.value + 'x';
+  speedSlider.oninput = () => speedVal.textContent = speedSlider.value + 'x';
+
+  // Placeholder Auth Logic
+  btnAuth.onclick = () => {
+      authText.textContent = "Connecting to Supabase...";
+      setTimeout(() => {
+          authAvatar.style.display = "block";
+          authText.textContent = "Cloud Sync Active";
+          btnAuth.style.borderColor = "var(--signal)";
+          setStatus("Logged in! Cloud history enabled.", "ok");
+      }, 1000);
+  }
+
+  // ---------- TAB SWITCHING & INPUT EVALUATION ----------
+  tabLocal.onclick = () => {
+    tabLocal.classList.add('active'); tabUrl.classList.remove('active');
+    localInputWrap.style.display = 'flex'; urlInputWrap.style.display = 'none';
+    evaluatePending();
+  };
+  tabUrl.onclick = () => {
+    tabUrl.classList.add('active'); tabLocal.classList.remove('active');
+    urlInputWrap.style.display = 'flex'; localInputWrap.style.display = 'none';
+    evaluatePending();
+  };
+
+  fileInput.onchange = () => {
+    const files = Array.from(fileInput.files);
+    if(files.length === 0){ clearPending(); return; }
+    
+    localFileName.textContent = files.length === 1 ? files[0].name : `${files.length} files selected`;
+    pendingTracks = files.map(file => ({
+      title: file.name,
+      url: URL.createObjectURL(file),
+      isLocal: true,
+      needsSearch: false
+    }));
+    evaluatePending();
+  };
+
+  let fetchTimeout;
+  urlInput.oninput = () => {
+    clearTimeout(fetchTimeout);
+    const val = urlInput.value.trim();
+    if(!val){ clearPending(); return; }
+    
+    if (val.includes('spotify.com/playlist') || val.includes('spotify.com/track')) {
+        pendingTracks = [{ title: "Fetching from Spotify...", url: val, isLocal: false, needsSearch: true }];
+        evaluatePending();
+        
+        fetchTimeout = setTimeout(() => {
+            setStatus("Spotify API backend required to fetch playlist items.", "bad");
+            pendingTracks = [{ title: "Spotify Track (Requires Backend)", url: val, isLocal: false, needsSearch: true }];
+            evaluatePending();
+        }, 1000);
+        return;
+    }
+
+    pendingTracks = [{ title: "Fetching title...", url: val, isLocal: false, needsSearch: false }];
+    evaluatePending();
+    
+    fetchTimeout = setTimeout(async () => {
+      try {
+        const res = await fetch(`http://localhost:8000/api/info?yt_url=${encodeURIComponent(val)}`);
+        const data = await res.json();
+        pendingTracks = [{ title: data.title, url: val, isLocal: false, needsSearch: false }];
+      } catch(e) {
+        pendingTracks = [{ title: "Audio Stream (Title Unknown)", url: val, isLocal: false, needsSearch: false }];
+      }
+      evaluatePending();
+    }, 600);
+  };
+
+  function evaluatePending(){
+    if(!pendingTracks || pendingTracks.length === 0){
+      btnPlayNow.style.display = 'none';
+      btnPlayNext.style.display = 'none';
+      btnAddQueue.style.display = 'none';
+      return;
+    }
+    const len = playlist.length;
+    if(len === 0){
+      btnPlayNow.style.display = 'inline-block';
+      btnPlayNext.style.display = 'none';
+      btnAddQueue.style.display = 'none';
+    } else if(len === 1){
+      btnPlayNow.style.display = 'inline-block';
+      btnPlayNext.style.display = 'inline-block';
+      btnAddQueue.style.display = 'none';
+    } else {
+      btnPlayNow.style.display = 'inline-block';
+      btnPlayNext.style.display = 'inline-block';
+      btnAddQueue.style.display = 'inline-block';
+    }
+  }
+
+  btnPlayNow.onclick = () => {
+    if(!pendingTracks || pendingTracks.length === 0) return;
+    if(playlist.length === 0){
+      playlist.push(...pendingTracks);
+      currentIndex = 0;
+    } else {
+      playlist.splice(currentIndex + 1, 0, ...pendingTracks);
+      currentIndex += 1;
+    }
+    const playIdx = currentIndex;
+    clearPending();
+    renderQueue();
+    loadTrack(playIdx, true);
+  };
+
+  btnPlayNext.onclick = () => {
+    if(!pendingTracks || pendingTracks.length === 0) return;
+    playlist.splice(currentIndex + 1, 0, ...pendingTracks);
+    clearPending();
+    renderQueue();
+  };
+
+  btnAddQueue.onclick = () => {
+    if(!pendingTracks || pendingTracks.length === 0) return;
+    playlist.push(...pendingTracks);
+    clearPending();
+    renderQueue();
+  };
+
+  function clearPending(){
+    pendingTracks = [];
+    localFileName.textContent = 'No file selected';
+    fileInput.value = '';
+    urlInput.value = '';
+    evaluatePending();
+  }
+
+  function renderQueue(){
+    if(playlist.length === 0){
+      queueListEl.innerHTML = '<div style="font-size:12px; color:var(--text-mute); padding:6px;">Queue is empty.</div>';
+      return;
+    }
+    queueListEl.innerHTML = '';
+    playlist.forEach((track, idx) => {
+      const div = document.createElement('div');
+      div.className = 'queue-item';
+      if (idx === currentIndex) div.classList.add('playing');
+      
+      div.innerHTML = `
+        <span>${idx + 1}. ${track.title}</span>
+        <button class="queue-rm" title="Remove">&times;</button>
+      `;
+      div.onclick = (e) => {
+        if(e.target.classList.contains('queue-rm')){
+          e.stopPropagation();
+          playlist.splice(idx, 1);
+          if(idx < currentIndex) currentIndex--;
+          else if(idx === currentIndex && playlist.length > 0){
+            loadTrack(Math.min(currentIndex, playlist.length - 1), true);
+          } else if (playlist.length === 0) {
+              if (audioEl) audioEl.pause();
+              btnTogglePlay.innerHTML = '&#9654;';
+          }
+          renderQueue();
+        } else {
+          loadTrack(idx, true);
+        }
+      };
+      queueListEl.appendChild(div);
+    });
+  }
+
+  // ---------- AUDIO GRAPH & PLAYER ENGINE ----------
+  function ensureGraph(){
+    if(audioCtx) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    
+    panner = audioCtx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = 1;
+    panner.maxDistance = 10000;
+    panner.rolloffFactor = 1.2;
+
+    const listener = audioCtx.listener;
+    if(listener.positionX) {
+      listener.positionX.value = 0; listener.positionY.value = 0; listener.positionZ.value = 0;
+      listener.forwardX.value = 0; listener.forwardY.value = 0; listener.forwardZ.value = -1;
+      listener.upX.value = 0; listener.upY.value = 1; listener.upZ.value = 0;
+    } else {
+      listener.setPosition(0,0,0);
+      listener.setOrientation(0,0,-1, 0,1,0);
+    }
+
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 128;
+
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 1.0;
+
+    panner.connect(masterGain);
+    masterGain.connect(audioCtx.destination);
+  }
+
+  async function loadTrack(idx, autoPlay = false){
+    if(idx < 0 || idx >= playlist.length) return;
+    currentIndex = idx;
+    renderQueue();
+    
+    const track = playlist[idx];
+    let finalUrl = track.url;
+
+    if (track.needsSearch) {
+        setStatus(`Searching YouTube for: ${track.title}...`, null);
+    } else if (!track.isLocal) {
+        finalUrl = `http://localhost:8000/api/stream?yt_url=${encodeURIComponent(track.url)}`;
+    }
+
+    ensureGraph();
+    if(audioEl){ audioEl.pause(); }
+    
+    audioEl = new Audio(finalUrl);
+    audioEl.crossOrigin = 'anonymous';
+    
+    if(srcNode) srcNode.disconnect();
+    srcNode = audioCtx.createMediaElementSource(audioEl);
+    srcNode.connect(analyser);
+    analyser.connect(panner);
+
+    audioEl.onerror = () => {
+        const nodes = document.querySelectorAll('.queue-item');
+        if(nodes[currentIndex]) nodes[currentIndex].classList.add('error');
+        setStatus(`Error loading track: Skipping to next...`, 'bad');
+        setTimeout(() => playNextLogic(), 1500);
+    };
+
+    audioEl.onended = () => playNextLogic();
+
+    if(autoPlay){
+      audioCtx.resume();
+      audioEl.play().then(() => {
+        btnTogglePlay.innerHTML = '&#10074;&#10074;';
+        setStatus(`Playing: ${track.title}`, 'ok');
+      }).catch((e) => {
+        setStatus('Playback blocked — click the play button.', 'bad');
+      });
+    }
+  }
+  
+  function playNextLogic() {
+      if(currentIndex < playlist.length - 1){
+          loadTrack(currentIndex + 1, true);
+      } else {
+          btnTogglePlay.innerHTML = '&#9654;';
+      }
+  }
+
+  btnTogglePlay.onclick = async () => {
+    if(playlist.length === 0) return;
+    ensureGraph();
+    if(audioCtx.state === 'suspended') await audioCtx.resume();
+    
+    if(!audioEl && playlist.length > 0){
+      loadTrack(0, true);
+      return;
+    }
+    
+    if(audioEl.paused){
+      await audioEl.play();
+      btnTogglePlay.innerHTML = '&#10074;&#10074;';
+    } else {
+      audioEl.pause();
+      btnTogglePlay.innerHTML = '&#9654;';
+    }
+  };
+
+  btnPrev.onclick = () => {
+    if(audioEl && audioEl.currentTime > 3) { audioEl.currentTime = 0; }
+    else if(currentIndex > 0) { loadTrack(currentIndex - 1, true); }
+  };
+  btnNext.onclick = () => playNextLogic();
+
+  progressBar.onclick = (e) => {
+    if(!audioEl || isNaN(audioEl.duration)) return;
+    const rect = progressBar.getBoundingClientRect();
+    const pos = (e.clientX - rect.left) / rect.width;
+    audioEl.currentTime = pos * audioEl.duration;
+  };
+
+  function formatTime(s){
+    if(isNaN(s) || !isFinite(s)) return '0:00';
+    const mins = Math.floor(s / 60);
+    const secs = Math.floor(s % 60);
+    return mins + ':' + (secs < 10 ? '0' : '') + secs;
+  }
+
+  // ---------- VISUALIZER & PROGRESS UPDATE LOOP ----------
+  function drawVisualizer(){
+    requestAnimationFrame(drawVisualizer);
+    canvasCtx.clearRect(0, 0, visCanvas.width, visCanvas.height);
+    
+    if(audioEl && !isNaN(audioEl.duration) && isFinite(audioEl.duration)){
+      const pct = (audioEl.currentTime / audioEl.duration) * 100;
+      progressFill.style.width = pct + '%';
+      timeCurrentEl.textContent = formatTime(audioEl.currentTime);
+      timeTotalEl.textContent = formatTime(audioEl.duration);
+    } else if (audioEl && (isNaN(audioEl.duration) || !isFinite(audioEl.duration))) {
+      timeCurrentEl.textContent = "0:00";
+      timeTotalEl.textContent = "0:00";
+      progressFill.style.width = '0%';
+    }
+
+    if(!analyser) return;
+
+    const bufferLength = analyser.frequencyBinCount; 
+    const dataArray = new Uint8Array(bufferLength);
+    analyser.getByteFrequencyData(dataArray);
+
+    const maxBarHeight = visCanvas.height * 0.9;
+    const barWidth = (visCanvas.width / bufferLength) * 0.4;
+    const centerX = visCanvas.width / 2;
+    const spacing = barWidth + 3;
+
+    for(let i = 0; i < bufferLength; i++){
+      const val = dataArray[i]; 
+      const barHeight = (val / 255) * maxBarHeight;
+      
+      canvasCtx.fillStyle = '#45e8c4';
+      const y = visCanvas.height - barHeight;
+      
+      canvasCtx.fillRect(centerX + (i * spacing), y, barWidth, barHeight);
+      if(i > 0) {
+        canvasCtx.fillRect(centerX - (i * spacing), y, barWidth, barHeight);
+      }
+    }
+  }
+  requestAnimationFrame(drawVisualizer);
+
+  // ---------- MANUAL DRAG (WITH SPATIAL OPTIONS) ----------
+  function handleManualPoint(clientX, clientY){
+    const rect = sonarWrap.getBoundingClientRect();
+    const cx = rect.left + rect.width/2;
+    const cy = rect.top + rect.height/2;
+    const r = rect.width/2;
+    const sens = parseFloat(sensSlider.value);
+    
+    const type = orbitType.value;
+    
+    // X is always mapped to Left/Right
+    targetX = Math.max(-1, Math.min(1, (clientX - cx) / r)) * sens;
+    
+    const rawY = Math.max(-1, Math.min(1, -(clientY - cy) / r)) * sens;
+    
+    // FIX: Map the mouse input to actual Z and Y changes so the visualizer updates properly!
+    if (type === '2d') {
+        targetY = 0;
+        targetZ = -2;
+    } else if (type === '4d') {
+        targetY = 0;
+        targetZ = rawY - 2; // Moves Depth
+    } else if (type === '8d') {
+        targetY = rawY; // Moves Elevation
+        targetZ = rawY - 2; // Moves Depth simultaneously
+    }
+  }
+  let dragging = false;
+  sonarWrap.addEventListener('pointerdown', e => { if(mode!=='manual') return; dragging = true; handleManualPoint(e.clientX, e.clientY); });
+  window.addEventListener('pointermove', e => { if(dragging && mode==='manual') handleManualPoint(e.clientX, e.clientY); });
+  window.addEventListener('pointerup', () => dragging = false);
+
+  // ---------- CAMERA & FACE-API ----------
+  async function loadModels(){
+    const MODEL_URL = 'https://vladmandic.github.io/face-api/model/';
+    await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+    await faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL);
+    modelsReady = true;
+  }
+
+  startCamBtn.onclick = async () => {
+    startCamBtn.disabled = true;
+    setStatus('Requesting camera + loading tracking model…');
+    setFaceFlag('starting…');
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({ video: { width:320, height:240 }, audio:false });
+      video.srcObject = stream;
+      camReady = true;
+      camBadge.classList.add('live');
+      stopCamBtn.disabled = false;
+      try{
+        await loadModels();
+        setStatus('Tracking — Turn head left/right for pan, nod up/down for elevation.', 'ok');
+        recenterBtn.disabled = false;
+        setMode('track');
+      }catch(modelErr){
+        setStatus('Camera on, but tracking failed. Switched to Auto Orbit.', 'bad');
+        setFaceFlag('model failed', 'bad');
+        setMode('orbit');
+      }
+    }catch(camErr){
+      setStatus('Camera unavailable. Switched to Auto Orbit.', 'bad');
+      setFaceFlag('camera denied', 'bad');
+      setMode('orbit');
+      startCamBtn.disabled = false;
+    }
+  };
+
+  stopCamBtn.onclick = () => {
+    if(stream){ stream.getTracks().forEach(tr => tr.stop()); stream = null; }
+    video.srcObject = null;
+    camReady = false;
+    camBadge.classList.remove('live');
+    stopCamBtn.disabled = true;
+    recenterBtn.disabled = true;
+    startCamBtn.disabled = false;
+    setFaceFlag('camera off');
+    setStatus('Camera stopped. Switched to Auto Orbit.', null);
+    if(mode === 'track') setMode('orbit');
+  };
+
+  recenterBtn.onclick = () => {
+    baselineYaw = lastRawYaw;
+    baselinePitch = lastRawPitch;
+    setStatus('Recentered to current head position.', 'ok');
+  };
+
+  function avgPoint(points){
+    let x=0,y=0;
+    points.forEach(p => { x+=p.x; y+=p.y; });
+    return { x: x/points.length, y: y/points.length };
+  }
+
+  async function detectLoop(){
+    if(mode === 'track' && camReady && modelsReady){
+      try{
+        const det = await faceapi.detectSingleFace(
+          video,
+          new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.35 })
+        ).withFaceLandmarks(true);
+
+        if(det){
+          setFaceFlag('face locked', 'ok');
+          const lm = det.landmarks;
+          const leftEye = avgPoint(lm.getLeftEye());
+          const rightEye = avgPoint(lm.getRightEye());
+          const nose = avgPoint(lm.getNose());
+
+          const eyeMid = { x: (leftEye.x + rightEye.x) / 2, y: (leftEye.y + rightEye.y) / 2 };
+          const eyeDx = rightEye.x - leftEye.x;
+          const eyeDy = rightEye.y - leftEye.y;
+          const eyeDist = Math.hypot(eyeDx, eyeDy) || 1;
+          const noseDx = nose.x - eyeMid.x;
+          const noseDy = nose.y - eyeMid.y;
+
+          lastRawYaw = ((noseDx * eyeDx) + (noseDy * eyeDy)) / (eyeDist * eyeDist);
+          const perpDx = -eyeDy;
+          const perpDy = eyeDx;
+          lastRawPitch = ((noseDx * perpDx) + (noseDy * perpDy)) / (eyeDist * eyeDist);
+
+          const sens = parseFloat(sensSlider.value);
+          targetX = -(lastRawYaw - baselineYaw) * sens * 3.5;
+          targetY = -(lastRawPitch - baselinePitch) * sens * 3.5;
+          targetZ = -2;
+        } else {
+          setFaceFlag('no face detected', 'bad');
+        }
+      } catch(e) { }
+    }
+    requestAnimationFrame(detectLoop);
+  }
+  detectLoop();
+
+  function renderLoop(){
+    clockT += 1/60;
+    const speed = parseFloat(speedSlider.value);
+    const radius = parseFloat(sensSlider.value);
+
+    if (mode === 'orbit') {
+      const type = orbitType.value;
+      const t = clockT * 0.8 * speed;
+      if (type === '2d') {
+        targetX = Math.sin(t) * radius; targetY = 0; targetZ = -2;
+      } else if (type === '4d') {
+        targetX = Math.sin(t) * radius; targetY = 0; targetZ = -Math.cos(t) * radius; 
+      } else if (type === '8d') {
+        targetX = Math.sin(t) * radius;
+        targetZ = -Math.cos(t) * radius;
+        targetY = Math.sin(t * 2) * (radius * 0.75);
+      }
+    }
+
+    smX += (targetX - smX) * 0.15;
+    smY += (targetY - smY) * 0.15;
+    smZ += (targetZ - smZ) * 0.15;
+    
+    updateVisual(smX, smY, smZ);
+    updateAudio(smX, smY, smZ);
+    requestAnimationFrame(renderLoop);
+  }
+  requestAnimationFrame(renderLoop);
+
+  function updateAudio(x, y, z){
+    if(!panner) return;
+    const now = audioCtx.currentTime;
+    if(panner.positionX) {
+      panner.positionX.setTargetAtTime(x, now, 0.05);
+      panner.positionY.setTargetAtTime(y, now, 0.05);
+      panner.positionZ.setTargetAtTime(z, now, 0.05);
+    } else {
+      panner.setPosition(x, y, z);
+    }
+  }
+
+  function updateVisual(x, y, z){
+    xValEl.textContent = x.toFixed(1);
+    yValEl.textContent = y.toFixed(1);
+    zValEl.textContent = z.toFixed(1);
+
+    const mapScale = 15; 
+    let cx = 100 + (x * mapScale);
+    let cy = 100 - (z * mapScale);
+    cx = Math.max(10, Math.min(190, cx));
+    cy = Math.max(10, Math.min(190, cy));
+
+    dot.setAttribute('cx', cx);
+    dot.setAttribute('cy', cy);
+    trail.setAttribute('cx', cx);
+    trail.setAttribute('cy', cy);
+
+    let dotSize = 6 - (z * 1.5);
+    dotSize = Math.max(2, Math.min(14, dotSize));
+    dot.setAttribute('r', dotSize);
+    trail.setAttribute('r', dotSize * 2);
+    
+    const yEffect = Math.abs(y);
+    trail.style.opacity = Math.max(0.05, 0.25 - (yEffect * 0.02));
+  }
+})();
+</script>
+</body>
+</html>
