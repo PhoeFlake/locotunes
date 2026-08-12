@@ -1,8 +1,9 @@
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
-import httpx
 import urllib.parse
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import RedirectResponse
+from fastapi.middleware.cors import CORSMiddleware
+from pytubefix import YouTube
 
 app = FastAPI()
 
@@ -13,71 +14,68 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# A fallback array of decentralized Piped instances
+# Array of decentralized servers. If one throws a 502, it instantly tries the next.
 PIPED_INSTANCES = [
     "https://pipedapi.kavin.rocks",
-    "https://pipedapi.tokhmi.xyz",
-    "https://pipedapi.smnz.de",
-    "https://api.piped.projectsegfau.lt"
+    "https://api.piped.projectsegfau.lt",
+    "https://pipedapi.in.projectsegfau.lt",
+    "https://pipedapi.us.projectsegfau.lt"
 ]
 
-async def get_video_id(url_or_id: str) -> str:
-    """Extracts the video ID from a standard YouTube URL"""
-    if "youtu.be/" in url_or_id:
-        return url_or_id.split("youtu.be/")[1].split("?")[0]
-    elif "youtube.com/watch" in url_or_id:
-        parsed = urllib.parse.urlparse(url_or_id)
-        return urllib.parse.parse_qs(parsed.query).get("v", [None])[0]
-    return url_or_id
+async def search_youtube(query: str):
+    """Searches YouTube via Piped and returns the first video ID"""
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        for api_url in PIPED_INSTANCES:
+            try:
+                res = await client.get(f"{api_url}/search?q={urllib.parse.quote(query)}&filter=all", timeout=5.0)
+                if res.status_code == 200:
+                    items = res.json().get("items", [])
+                    for item in items:
+                        if item.get("type") == "stream":
+                            return item.get("url").split("?v=")[-1]
+            except Exception:
+                continue
+    return None
 
-async def get_piped_data(video_id: str):
-    """Hits the Piped APIs, instantly trying the next one if a server is down (502)"""
+@app.get("/api/stream")
+async def stream_audio(query: str):
+    query = urllib.parse.unquote(query)
+    
+    # 1. Determine if it's a URL or a Text Search from the Apple API
+    video_id = None
+    if "youtu.be/" in query:
+        video_id = query.split("youtu.be/")[1].split("?")[0]
+    elif "youtube.com/watch" in query:
+        parsed = urllib.parse.urlparse(query)
+        video_id = urllib.parse.parse_qs(parsed.query).get("v", [None])[0]
+    else:
+        video_id = await search_youtube(query)
+
+    if not video_id:
+        raise HTTPException(status_code=404, detail="Could not find audio stream on YouTube.")
+
+    # 2. Try Piped Instances to extract the direct M4A stream
     async with httpx.AsyncClient(follow_redirects=True) as client:
         for api_url in PIPED_INSTANCES:
             try:
                 res = await client.get(f"{api_url}/streams/{video_id}", timeout=5.0)
                 if res.status_code == 200:
-                    return res.json()
+                    data = res.json()
+                    m4a_streams = [s for s in data.get("audioStreams", []) if s.get("format") == "M4A"]
+                    if m4a_streams:
+                        # Grab highest quality
+                        best_stream = sorted(m4a_streams, key=lambda x: x.get("bitrate", 0), reverse=True)[0]
+                        return RedirectResponse(url=best_stream["url"], status_code=302)
             except Exception:
-                continue # If 502 or timeout, try the next server
-    raise Exception("All Piped instances are currently overloaded.")
+                continue
 
-@app.get("/api/info")
-async def get_info(yt_url: str):
+    # 3. Last Resort Fallback: If all Piped servers are down, use PyTubeFix
     try:
-        video_id = await get_video_id(urllib.parse.unquote(yt_url))
-        if not video_id:
-            return {"title": "Invalid YouTube URL"}
-
-        data = await get_piped_data(video_id)
-        return {"title": data.get("title", "Unknown Audio Stream")}
+        yt = YouTube(f"https://youtube.com/watch?v={video_id}", client='WEB_EMBED')
+        audio_stream = yt.streams.get_audio_only()
+        return RedirectResponse(url=audio_stream.url, status_code=302)
     except Exception as e:
-        print("INFO ERROR:", str(e))
-        return {"title": "Audio Stream (Title Hidden)"}
-
-@app.get("/api/stream")
-async def stream_audio(yt_url: str):
-    try:
-        video_id = await get_video_id(urllib.parse.unquote(yt_url))
-        if not video_id:
-            raise HTTPException(status_code=400, detail="Invalid YouTube URL")
-
-        data = await get_piped_data(video_id)
-        audio_streams = data.get("audioStreams", [])
-        m4a_streams = [s for s in audio_streams if s.get("format") == "M4A"]
-        
-        if not m4a_streams:
-            if not audio_streams:
-                raise Exception("No audio stream found.")
-            m4a_streams = audio_streams
-            
-        best_stream = sorted(m4a_streams, key=lambda x: x.get("bitrate", 0), reverse=True)[0]
-        
-        return RedirectResponse(url=best_stream["url"], status_code=302)
-
-    except Exception as e:
-        print("EXTRACTION ERROR:", str(e))
-        raise HTTPException(status_code=400, detail="Could not extract audio.")
+        raise HTTPException(status_code=500, detail="All extraction backends failed.")
 
 if __name__ == "__main__":
     import uvicorn
