@@ -8,7 +8,7 @@
 </head>
 <body>
 
-<div class="top-bar">
+<header class="top-bar">
   <div class="brand">
     <div class="eyebrow">Locotunes</div>
     <h1>Spherical Spatial Sound.</h1>
@@ -17,86 +17,88 @@
     <span class="pill-dot"></span>
     <span id="masterToggleText">8D Active</span>
   </button>
-</div>
+</header>
 
-<div class="console">
-  <!-- LIVE TAB SPATIALIZER -->
-  <div class="panel tab-card" id="tabCard">
-    <div class="tab-card-row">
-      <div class="tab-meta">
-        <img id="activeTabIcon" class="tab-favicon" alt="" src="">
-        <div class="tab-text">
-          <div class="tab-title" id="activeTabTitle">Detecting active tab...</div>
-          <div class="tab-sub" id="activeTabSub">Capture tab audio in 8D</div>
+<main class="console-scroll">
+  <div class="console">
+    <!-- LIVE TAB SPATIALIZER -->
+    <div class="panel tab-card" id="tabCard">
+      <div class="tab-card-row">
+        <div class="tab-meta">
+          <img id="activeTabIcon" class="tab-favicon" alt="" src="">
+          <div class="tab-text">
+            <div class="tab-title" id="activeTabTitle">Detecting active tab...</div>
+            <div class="tab-sub" id="activeTabSub">Capture tab audio in 8D</div>
+          </div>
         </div>
+        <button id="btnSpatializeTab" class="primary compact" type="button">Spatialize Tab</button>
       </div>
-      <button id="btnSpatializeTab" class="primary compact" type="button">Spatialize Tab</button>
+    </div>
+
+    <!-- SONAR RADAR -->
+    <div class="sonar-wrap" id="sonarWrap">
+      <svg class="sonar" viewBox="0 0 200 200">
+        <circle class="ring pulse" cx="100" cy="100" r="94"/>
+        <circle class="ring" cx="100" cy="100" r="94"/>
+        <circle class="ring" cx="100" cy="100" r="64"/>
+        <circle class="ring" cx="100" cy="100" r="34"/>
+        <line class="crosshair" x1="100" y1="-20" x2="100" y2="220"/>
+        <line class="crosshair" x1="-20" y1="100" x2="220" y2="100"/>
+        <ellipse class="head-icon" cx="100" cy="100" rx="16" ry="19"/>
+        <polygon class="head-nose" points="100,90 96,100 104,100"/>
+        <circle id="trail" class="source-trail" cx="100" cy="30" r="12"/>
+        <circle id="dot" class="source-dot" cx="100" cy="30" r="6"/>
+      </svg>
+      <div class="cam-badge" id="camBadge"><video id="video" autoplay muted playsinline></video></div>
+      <div class="face-flag" id="faceFlag">camera off</div>
+    </div>
+
+    <div class="readout">
+      <span>X: <b id="xVal">0.0</b></span>
+      <span>Y: <b id="yVal">0.0</b></span>
+      <span>Z: <b id="zVal">-2.0</b></span>
+    </div>
+
+    <!-- CONTROLS PANEL -->
+    <div class="panel">
+      <div class="status-line">
+        <span class="dot-led" id="led"></span>
+        <span id="statusText">Idle — click Spatialize Tab on any playing tab.</span>
+      </div>
+
+      <div class="section-label">Mode</div>
+      <div class="segmented" role="group" aria-label="Spatial mode">
+        <button id="modeTrack" class="seg-btn active" type="button">Head</button>
+        <button id="modeManual" class="seg-btn" type="button">Manual</button>
+        <button id="modeOrbit" class="seg-btn" type="button">Orbit</button>
+      </div>
+
+      <div class="row" id="spatialOptions" style="display:none;">
+        <span class="dim-label">Dimensions:</span>
+        <select id="orbitType">
+          <option value="2d">2D (Left / Right only)</option>
+          <option value="4d">4D (Flat circle / Depth)</option>
+          <option value="8d" selected>8D (Spherical: Up/Down/Depth)</option>
+        </select>
+      </div>
+
+      <div class="row cam-controls" id="cameraControls">
+        <button id="startCam" type="button">Start Camera</button>
+        <button id="stopCam" type="button" disabled>Stop Camera</button>
+        <button id="recenter" type="button" disabled>Recenter Head</button>
+      </div>
+
+      <div class="field">
+        <label for="sens">Movement Scale (Distance) <span class="val" id="sensVal">3x</span></label>
+        <input type="range" id="sens" min="1" max="10" step="0.5" value="3">
+      </div>
+      <div class="field">
+        <label for="speed">Auto Orbit Speed <span class="val" id="speedVal">1.0x</span></label>
+        <input type="range" id="speed" min="0.2" max="3" step="0.1" value="1">
+      </div>
     </div>
   </div>
-
-  <!-- SONAR RADAR -->
-  <div class="sonar-wrap" id="sonarWrap">
-    <svg class="sonar" viewBox="0 0 200 200">
-      <circle class="ring pulse" cx="100" cy="100" r="94"/>
-      <circle class="ring" cx="100" cy="100" r="94"/>
-      <circle class="ring" cx="100" cy="100" r="64"/>
-      <circle class="ring" cx="100" cy="100" r="34"/>
-      <line class="crosshair" x1="100" y1="-20" x2="100" y2="220"/>
-      <line class="crosshair" x1="-20" y1="100" x2="220" y2="100"/>
-      <ellipse class="head-icon" cx="100" cy="100" rx="16" ry="19"/>
-      <polygon class="head-nose" points="100,90 96,100 104,100"/>
-      <circle id="trail" class="source-trail" cx="100" cy="30" r="12"/>
-      <circle id="dot" class="source-dot" cx="100" cy="30" r="6"/>
-    </svg>
-    <div class="cam-badge" id="camBadge"><video id="video" autoplay muted playsinline></video></div>
-    <div class="face-flag" id="faceFlag">camera off</div>
-  </div>
-
-  <div class="readout">
-    <span>X: <b id="xVal">0.0</b></span>
-    <span>Y: <b id="yVal">0.0</b></span>
-    <span>Z: <b id="zVal">-2.0</b></span>
-  </div>
-
-  <!-- CONTROLS PANEL -->
-  <div class="panel">
-    <div class="status-line">
-      <span class="dot-led" id="led"></span>
-      <span id="statusText">Idle — click Spatialize Tab on any playing tab.</span>
-    </div>
-
-    <div class="section-label">Mode</div>
-    <div class="mode-grid">
-      <button id="modeTrack" class="active" type="button">Head Tracking<small>camera (Up/Down/L/R)</small></button>
-      <button id="modeManual" type="button">Manual Drag<small>mouse-driven</small></button>
-      <button id="modeOrbit" type="button">Auto Orbit<small>algorithmic orbit</small></button>
-    </div>
-
-    <div class="row" id="spatialOptions" style="display:none;">
-      <span class="dim-label">Dimensions:</span>
-      <select id="orbitType">
-        <option value="2d">2D (Left / Right only)</option>
-        <option value="4d">4D (Flat circle / Depth)</option>
-        <option value="8d" selected>8D (Spherical: Up/Down/Depth)</option>
-      </select>
-    </div>
-
-    <div class="row">
-      <button id="startCam" type="button">Start Camera</button>
-      <button id="stopCam" type="button" disabled>Stop Camera</button>
-      <button id="recenter" type="button" disabled>Recenter Head</button>
-    </div>
-
-    <div class="field" style="margin-top:4px;">
-      <label for="sens">Movement Scale (Distance) <span class="val" id="sensVal">3x</span></label>
-      <input type="range" id="sens" min="1" max="10" step="0.5" value="3">
-    </div>
-    <div class="field">
-      <label for="speed">Auto Orbit Speed <span class="val" id="speedVal">1.0x</span></label>
-      <input type="range" id="speed" min="0.2" max="3" step="0.1" value="1">
-    </div>
-  </div>
-</div>
+</main>
 
 <script src="vendor/face-api.min.js"></script>
 <script src="src/spatial-math.js"></script>

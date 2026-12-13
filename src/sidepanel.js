@@ -35,6 +35,7 @@
   const modeTrackBtn = document.getElementById('modeTrack');
   const modeManualBtn = document.getElementById('modeManual');
   const modeOrbitBtn = document.getElementById('modeOrbit');
+  const cameraControls = document.getElementById('cameraControls');
   const spatialOptions = document.getElementById('spatialOptions');
   const orbitTypeSelect = document.getElementById('orbitType');
   const sonarWrap = document.getElementById('sonarWrap');
@@ -160,6 +161,7 @@
     [modeTrackBtn, modeManualBtn, modeOrbitBtn].forEach((b) => b.classList.remove('active'));
     ({ track: modeTrackBtn, manual: modeManualBtn, orbit: modeOrbitBtn }[next] || modeOrbitBtn).classList.add('active');
 
+    cameraControls.style.display = next === 'track' ? 'flex' : 'none';
     spatialOptions.style.display = next === 'orbit' || next === 'manual' ? 'flex' : 'none';
     if (next === 'track' && !camReady && shouldBroadcast) {
       setStatus('Head Tracking selected — click Start Camera.', null);
