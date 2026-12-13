@@ -3,7 +3,6 @@
 
   const MathLib = globalThis.LocoSpatialMath;
 
-  // DOM references
   const btnMasterToggle = document.getElementById('btnMasterToggle');
   const masterToggleText = document.getElementById('masterToggleText');
 
@@ -11,8 +10,6 @@
   const activeTabTitle = document.getElementById('activeTabTitle');
   const activeTabSub = document.getElementById('activeTabSub');
   const btnSpatializeTab = document.getElementById('btnSpatializeTab');
-  const suspendedBanner = document.getElementById('suspendedBanner');
-  const btnFocusTab = document.getElementById('btnFocusTab');
 
   const video = document.getElementById('video');
   const camBadge = document.getElementById('camBadge');
@@ -23,39 +20,6 @@
   const startCamBtn = document.getElementById('startCam');
   const stopCamBtn = document.getElementById('stopCam');
   const recenterBtn = document.getElementById('recenter');
-
-  const tabLocal = document.getElementById('tabLocal');
-  const tabUrl = document.getElementById('tabUrl');
-  const localInputWrap = document.getElementById('localInputWrap');
-  const urlInputWrap = document.getElementById('urlInputWrap');
-  const fileInput = document.getElementById('fileInput');
-  const localFileName = document.getElementById('localFileName');
-  const urlInput = document.getElementById('urlInput');
-
-  const resolvedPreview = document.getElementById('resolvedPreview');
-  const resolvedThumb = document.getElementById('resolvedThumb');
-  const resolvedTitle = document.getElementById('resolvedTitle');
-  const resolvedBadge = document.getElementById('resolvedBadge');
-
-  const btnPlayNow = document.getElementById('btnPlayNow');
-  const btnPlayNext = document.getElementById('btnPlayNext');
-  const btnAddQueue = document.getElementById('btnAddQueue');
-  const queueListEl = document.getElementById('queueList');
-
-  const nowPlayingTitle = document.getElementById('nowPlayingTitle');
-  const visCanvas = document.getElementById('visCanvas');
-  const canvasCtx = visCanvas.getContext('2d');
-  const timeCurrentEl = document.getElementById('timeCurrent');
-  const timeTotalEl = document.getElementById('timeTotal');
-  const progressBar = document.getElementById('progressBar');
-  const progressFill = document.getElementById('progressFill');
-
-  const btnPrev = document.getElementById('btnPrev');
-  const btnTogglePlay = document.getElementById('btnTogglePlay');
-  const btnNext = document.getElementById('btnNext');
-
-  const trackImage = document.getElementById('trackImage');
-  const artPlaceholder = document.getElementById('artPlaceholder');
 
   const sensSlider = document.getElementById('sens');
   const sensVal = document.getElementById('sensVal');
@@ -75,7 +39,6 @@
   const orbitTypeSelect = document.getElementById('orbitType');
   const sonarWrap = document.getElementById('sonarWrap');
 
-  // Spatial state
   let spatialConfig = {
     enabled: true,
     mode: 'track',
@@ -94,7 +57,6 @@
   let smY = 0;
   let smZ = -2;
 
-  // Head tracking state
   let baselineYaw = 0;
   let baselinePitch = 0;
   let lastRawYaw = 0;
@@ -104,28 +66,11 @@
   let camStream = null;
   let awaitingCameraPermission = false;
 
-  // Local audio graph state
-  let audioCtx = null;
-  let srcNode = null;
-  let panner = null;
-  let analyser = null;
-  let wetGain = null;
-  let dryGain = null;
-  let masterGain = null;
-  let audioEl = null;
-  let localFftBuf = null;
-
-  // Playlist & remote state
-  let playlist = [];
-  let currentIndex = -1;
-  let pendingTracks = [];
   let currentActiveTab = null;
   let activeSource = null;
   let remoteTelemetry = null;
   let lastRemoteTargetPushMs = 0;
-  let resolveSeq = 0;
 
-  // Connect port to background service worker
   let port = null;
   function connectPort() {
     try {
@@ -145,26 +90,12 @@
       renderActiveTabCard();
     } else if (msg.type === 'ACTIVE_SOURCE_CHANGED') {
       activeSource = msg.activeSource;
-      if (!activeSource || activeSource.type === 'local' || activeSource.type === 'direct') {
+      if (!activeSource) {
         remoteTelemetry = null;
-        suspendedBanner.style.display = 'none';
       }
       renderActiveTabCard();
-      syncPlayerMetaFromSource();
     } else if (msg.type === 'REMOTE_TELEMETRY') {
       remoteTelemetry = msg.payload || null;
-      if (msg.source === 'youtube' && remoteTelemetry) {
-        suspendedBanner.style.display = remoteTelemetry.audioSuspended ? 'flex' : 'none';
-        btnTogglePlay.innerHTML = remoteTelemetry.paused ? '&#9654;' : '&#10074;&#10074;';
-        if (remoteTelemetry.title) {
-          nowPlayingTitle.textContent = remoteTelemetry.title;
-        }
-        if (remoteTelemetry.artwork) {
-          setArtwork(remoteTelemetry.artwork);
-        }
-      }
-    } else if (msg.type === 'TRACK_ENDED') {
-      playNextLogic();
     } else if (msg.type === 'CAMERA_PERMISSION_GRANTED') {
       if (awaitingCameraPermission) {
         awaitingCameraPermission = false;
@@ -190,20 +121,8 @@
     faceFlag.className = 'face-flag' + (state ? ' ' + state : '');
   }
 
-  function setArtwork(url) {
-    if (url) {
-      trackImage.src = url;
-      trackImage.style.display = 'block';
-      artPlaceholder.style.display = 'none';
-    } else {
-      trackImage.style.display = 'none';
-      artPlaceholder.style.display = 'block';
-    }
-  }
-
   function pushConfigUpdate(immediate = true) {
     const now = performance.now();
-    if (!immediate && now - lastRenderMs < 0) return;
     if (!immediate && now - lastRemoteTargetPushMs < 33) return;
     lastRemoteTargetPushMs = now;
 
@@ -224,7 +143,6 @@
       btnMasterToggle.classList.remove('active');
       masterToggleText.textContent = 'Bypassed';
     }
-    applyLocalGains();
   }
 
   btnMasterToggle.addEventListener('click', () => {
@@ -272,15 +190,12 @@
     pushConfigUpdate(true);
   });
 
-  // ---------- LIVE TAB SPATIALIZER ----------
   function renderActiveTabCard() {
     const isCapturingThisTab =
       activeSource &&
-      (activeSource.type === 'tabCapture' || activeSource.type === 'youtube') &&
+      activeSource.type === 'tabCapture' &&
       currentActiveTab &&
       activeSource.tabId === currentActiveTab.id;
-
-    const isAnyRemoteActive = activeSource && (activeSource.type === 'tabCapture' || activeSource.type === 'youtube');
 
     if (currentActiveTab) {
       activeTabTitle.textContent = currentActiveTab.title || 'Active Tab';
@@ -295,11 +210,7 @@
         activeTabSub.textContent = 'System page — switch to a music/video tab';
         btnSpatializeTab.disabled = true;
       } else if (isCapturingThisTab) {
-        activeTabSub.textContent =
-          activeSource.type === 'youtube' ? 'YouTube HRTF spatial audio active' : 'Live tab capture active';
-        btnSpatializeTab.disabled = false;
-      } else if (currentActiveTab.isYouTube) {
-        activeTabSub.textContent = 'YouTube detected — direct HRTF hook';
+        activeTabSub.textContent = 'Live tab capture active';
         btnSpatializeTab.disabled = false;
       } else {
         activeTabSub.textContent = 'Capture tab audio in 8D';
@@ -312,16 +223,10 @@
       btnSpatializeTab.disabled = true;
     }
 
-    if (isCapturingThisTab || isAnyRemoteActive) {
-      if (isCapturingThisTab) {
-        btnSpatializeTab.textContent = 'Stop Spatializing';
-        btnSpatializeTab.classList.remove('primary');
-        btnSpatializeTab.classList.add('danger-outline');
-      } else {
-        btnSpatializeTab.textContent = 'Spatialize Tab';
-        btnSpatializeTab.classList.add('primary');
-        btnSpatializeTab.classList.remove('danger-outline');
-      }
+    if (isCapturingThisTab) {
+      btnSpatializeTab.textContent = 'Stop';
+      btnSpatializeTab.classList.remove('primary');
+      btnSpatializeTab.classList.add('danger-outline');
     } else {
       btnSpatializeTab.textContent = 'Spatialize Tab';
       btnSpatializeTab.classList.add('primary');
@@ -329,40 +234,20 @@
     }
   }
 
-  function syncPlayerMetaFromSource() {
-    if (!activeSource) {
-      if (currentIndex === -1) {
-        nowPlayingTitle.textContent = 'No track loaded';
-        setArtwork(null);
-      }
-      return;
-    }
-    if (activeSource.title) {
-      nowPlayingTitle.textContent = activeSource.title;
-    }
-    if (activeSource.artwork) {
-      setArtwork(activeSource.artwork);
-    }
-  }
-
   btnSpatializeTab.addEventListener('click', async () => {
     const isCapturingThisTab =
       activeSource &&
-      (activeSource.type === 'tabCapture' || activeSource.type === 'youtube') &&
+      activeSource.type === 'tabCapture' &&
       currentActiveTab &&
       activeSource.tabId === currentActiveTab.id;
 
     if (isCapturingThisTab) {
-      await chrome.runtime.sendMessage({ type: 'STOP_ACTIVE_SOURCE', pauseYouTube: false });
+      await chrome.runtime.sendMessage({ type: 'STOP_ACTIVE_SOURCE' });
       setStatus('Stopped tab spatialization.', null);
       return;
     }
 
-    if (audioEl && !audioEl.paused) {
-      audioEl.pause();
-    }
-
-    setStatus('Attaching 8D spatial processor to active tab...', null);
+    setStatus('Capturing active tab audio...', null);
     const res = await chrome.runtime.sendMessage({ type: 'SPATIALIZE_ACTIVE_TAB' });
     if (!res || !res.ok) {
       setStatus((res && res.error) || 'Could not spatialize active tab.', 'bad');
@@ -371,569 +256,8 @@
 
     activeSource = res.activeSource;
     renderActiveTabCard();
-    syncPlayerMetaFromSource();
-    if (res.audioSuspended) {
-      suspendedBanner.style.display = 'flex';
-      setStatus('Tab attached — click Focus Tab to Unlock audio.', 'bad');
-    } else {
-      suspendedBanner.style.display = 'none';
-      setStatus(`Spatializing: ${activeSource.title}`, 'ok');
-    }
+    setStatus(`Spatializing: ${activeSource.title}`, 'ok');
   });
-
-  btnFocusTab.addEventListener('click', () => {
-    chrome.runtime.sendMessage({ type: 'FOCUS_SOURCE_TAB' }).catch(() => {});
-  });
-
-  // ---------- INPUT TABS & SEARCH / URL RESOLUTION ----------
-  tabLocal.addEventListener('click', () => {
-    tabLocal.classList.add('active');
-    tabUrl.classList.remove('active');
-    localInputWrap.style.display = 'flex';
-    urlInputWrap.style.display = 'none';
-    evaluatePending();
-  });
-
-  tabUrl.addEventListener('click', () => {
-    tabUrl.classList.add('active');
-    tabLocal.classList.remove('active');
-    urlInputWrap.style.display = 'flex';
-    localInputWrap.style.display = 'none';
-    evaluatePending();
-  });
-
-  fileInput.addEventListener('change', () => {
-    const files = Array.from(fileInput.files || []);
-    if (files.length === 0) {
-      clearPending();
-      return;
-    }
-    localFileName.textContent = files.length === 1 ? files[0].name : `${files.length} files selected`;
-    pendingTracks = files.map((file) => ({
-      kind: 'local',
-      title: file.name,
-      url: URL.createObjectURL(file),
-      isLocal: true,
-      artwork: null
-    }));
-    evaluatePending();
-  });
-
-  function showResolvedPreview(title, badge, thumbUrl) {
-    resolvedPreview.style.display = 'flex';
-    resolvedTitle.textContent = title;
-    resolvedBadge.textContent = badge;
-    if (thumbUrl) {
-      resolvedThumb.src = thumbUrl;
-      resolvedThumb.style.display = 'block';
-    } else {
-      resolvedThumb.style.display = 'none';
-    }
-  }
-
-  function hideResolvedPreview() {
-    resolvedPreview.style.display = 'none';
-    resolvedThumb.style.display = 'none';
-    resolvedTitle.textContent = '';
-    resolvedBadge.textContent = '';
-  }
-
-  let fetchTimeout = null;
-
-  async function resolveInputValue(val) {
-    const mySeq = ++resolveSeq;
-    showResolvedPreview(val, 'Resolving YouTube / track...', null);
-
-    try {
-      const res = await chrome.runtime.sendMessage({ type: 'RESOLVE_QUERY', query: val });
-      if (mySeq !== resolveSeq) return null;
-
-      if (res && res.ok && res.track) {
-        pendingTracks = [res.track];
-        const badge = res.track.kind === 'youtube' ? 'YouTube 8D' : 'Direct Audio';
-        showResolvedPreview(res.track.title, badge, res.track.artwork);
-        evaluatePending();
-        return res.track;
-      } else {
-        pendingTracks = [];
-        showResolvedPreview((res && res.error) || 'No match found', 'Not found', null);
-        evaluatePending();
-        return null;
-      }
-    } catch (_) {
-      if (mySeq !== resolveSeq) return null;
-      pendingTracks = [];
-      showResolvedPreview('Could not resolve query', 'Error', null);
-      evaluatePending();
-      return null;
-    }
-  }
-
-  urlInput.addEventListener('input', () => {
-    clearTimeout(fetchTimeout);
-    const val = urlInput.value.trim();
-    if (!val) {
-      resolveSeq++;
-      clearPending();
-      return;
-    }
-    pendingTracks = [];
-    evaluatePending();
-    showResolvedPreview(val, 'Searching...', null);
-
-    fetchTimeout = setTimeout(() => {
-      resolveInputValue(val);
-    }, 450);
-  });
-
-  urlInput.addEventListener('keydown', async (e) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const val = urlInput.value.trim();
-    if (!val) return;
-    clearTimeout(fetchTimeout);
-    if (pendingTracks.length === 0) {
-      const resolved = await resolveInputValue(val);
-      if (!resolved) return;
-    }
-    playNowPending();
-  });
-
-  function evaluatePending() {
-    if (!pendingTracks || pendingTracks.length === 0) {
-      btnPlayNow.style.display = 'none';
-      btnPlayNext.style.display = 'none';
-      btnAddQueue.style.display = 'none';
-      return;
-    }
-    const len = playlist.length;
-    if (len === 0) {
-      btnPlayNow.style.display = 'inline-block';
-      btnPlayNext.style.display = 'none';
-      btnAddQueue.style.display = 'none';
-    } else if (len === 1) {
-      btnPlayNow.style.display = 'inline-block';
-      btnPlayNext.style.display = 'inline-block';
-      btnAddQueue.style.display = 'none';
-    } else {
-      btnPlayNow.style.display = 'inline-block';
-      btnPlayNext.style.display = 'inline-block';
-      btnAddQueue.style.display = 'inline-block';
-    }
-  }
-
-  function syncPlaylistToBackground() {
-    chrome.runtime
-      .sendMessage({
-        type: 'SYNC_PLAYLIST',
-        playlist,
-        currentIndex
-      })
-      .catch(() => {});
-  }
-
-  function playNowPending() {
-    if (!pendingTracks || pendingTracks.length === 0) return;
-    if (playlist.length === 0) {
-      playlist.push(...pendingTracks);
-      currentIndex = 0;
-    } else {
-      playlist.splice(currentIndex + 1, 0, ...pendingTracks);
-      currentIndex += 1;
-    }
-    const playIdx = currentIndex;
-    clearPending();
-    renderQueue();
-    syncPlaylistToBackground();
-    loadTrack(playIdx, true);
-  }
-
-  btnPlayNow.addEventListener('click', playNowPending);
-
-  btnPlayNext.addEventListener('click', () => {
-    if (!pendingTracks || pendingTracks.length === 0) return;
-    playlist.splice(currentIndex + 1, 0, ...pendingTracks);
-    clearPending();
-    renderQueue();
-    syncPlaylistToBackground();
-  });
-
-  btnAddQueue.addEventListener('click', () => {
-    if (!pendingTracks || pendingTracks.length === 0) return;
-    playlist.push(...pendingTracks);
-    clearPending();
-    renderQueue();
-    syncPlaylistToBackground();
-  });
-
-  function clearPending() {
-    pendingTracks = [];
-    localFileName.textContent = 'No file selected';
-    fileInput.value = '';
-    urlInput.value = '';
-    hideResolvedPreview();
-    evaluatePending();
-  }
-
-  function renderQueue() {
-    if (playlist.length === 0) {
-      queueListEl.innerHTML = '<div class="empty-queue">Queue is empty.</div>';
-      return;
-    }
-    queueListEl.innerHTML = '';
-    playlist.forEach((track, idx) => {
-      const div = document.createElement('div');
-      div.className = 'queue-item';
-      if (idx === currentIndex) div.classList.add('playing');
-      if (track._error) div.classList.add('error');
-
-      const span = document.createElement('span');
-      span.textContent = `${idx + 1}. ${track.title}`;
-
-      const rmBtn = document.createElement('button');
-      rmBtn.className = 'queue-rm';
-      rmBtn.type = 'button';
-      rmBtn.title = 'Remove';
-      rmBtn.textContent = '×';
-
-      div.appendChild(span);
-      div.appendChild(rmBtn);
-
-      div.addEventListener('click', (e) => {
-        if (e.target === rmBtn) {
-          e.stopPropagation();
-          playlist.splice(idx, 1);
-          if (idx < currentIndex) {
-            currentIndex--;
-          } else if (idx === currentIndex && playlist.length > 0) {
-            const nextIdx = Math.min(currentIndex, playlist.length - 1);
-            syncPlaylistToBackground();
-            loadTrack(nextIdx, true);
-            return;
-          } else if (playlist.length === 0) {
-            currentIndex = -1;
-            if (audioEl) audioEl.pause();
-            chrome.runtime.sendMessage({ type: 'STOP_ACTIVE_SOURCE', pauseYouTube: true }).catch(() => {});
-            btnTogglePlay.innerHTML = '&#9654;';
-            nowPlayingTitle.textContent = 'No track loaded';
-            setArtwork(null);
-          }
-          renderQueue();
-          syncPlaylistToBackground();
-        } else {
-          loadTrack(idx, true);
-        }
-      });
-
-      queueListEl.appendChild(div);
-    });
-  }
-
-  // ---------- LOCAL WEB AUDIO GRAPH ----------
-  function applyLocalGains() {
-    if (!audioCtx || !wetGain || !dryGain) return;
-    const now = audioCtx.currentTime;
-    const wet = spatialConfig.enabled ? 1 : 0;
-    const dry = spatialConfig.enabled ? 0 : 1;
-    wetGain.gain.setTargetAtTime(wet, now, 0.02);
-    dryGain.gain.setTargetAtTime(dry, now, 0.02);
-  }
-
-  function ensureLocalGraph() {
-    if (audioCtx) return;
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    audioCtx = new AudioCtx();
-
-    panner = audioCtx.createPanner();
-    panner.panningModel = 'HRTF';
-    panner.distanceModel = 'inverse';
-    panner.refDistance = 1;
-    panner.maxDistance = 10000;
-    panner.rolloffFactor = 1.2;
-
-    const listener = audioCtx.listener;
-    if (listener.positionX) {
-      listener.positionX.value = 0;
-      listener.positionY.value = 0;
-      listener.positionZ.value = 0;
-      listener.forwardX.value = 0;
-      listener.forwardY.value = 0;
-      listener.forwardZ.value = -1;
-      listener.upX.value = 0;
-      listener.upY.value = 1;
-      listener.upZ.value = 0;
-    } else {
-      listener.setPosition(0, 0, 0);
-      listener.setOrientation(0, 0, -1, 0, 1, 0);
-    }
-
-    analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 128;
-    localFftBuf = new Uint8Array(analyser.frequencyBinCount);
-
-    wetGain = audioCtx.createGain();
-    dryGain = audioCtx.createGain();
-    masterGain = audioCtx.createGain();
-    masterGain.gain.value = 1.0;
-
-    analyser.connect(panner);
-    panner.connect(wetGain);
-    wetGain.connect(masterGain);
-
-    analyser.connect(dryGain);
-    dryGain.connect(masterGain);
-    masterGain.connect(audioCtx.destination);
-
-    applyLocalGains();
-  }
-
-  async function loadTrack(idx, autoPlay = false) {
-    if (idx < 0 || idx >= playlist.length) return;
-    currentIndex = idx;
-    const track = playlist[idx];
-    track._error = false;
-    renderQueue();
-    syncPlaylistToBackground();
-
-    nowPlayingTitle.textContent = track.title || 'Loading...';
-    setArtwork(track.artwork || null);
-
-    if (track.kind === 'youtube') {
-      if (audioEl && !audioEl.paused) {
-        audioEl.pause();
-      }
-      remoteTelemetry = null;
-      setStatus(`Opening YouTube 8D player: ${track.title}`, null);
-      const res = await chrome.runtime.sendMessage({
-        type: 'PLAY_YOUTUBE_TRACK',
-        track
-      });
-
-      if (!res || !res.ok) {
-        track._error = true;
-        renderQueue();
-        setStatus((res && res.error) || 'Failed to start YouTube playback.', 'bad');
-        return;
-      }
-
-      activeSource = res.activeSource;
-      renderActiveTabCard();
-      btnTogglePlay.innerHTML = '&#10074;&#10074;';
-      if (res.audioSuspended) {
-        suspendedBanner.style.display = 'flex';
-        setStatus('YouTube loaded — click Focus Tab to Unlock audio.', 'bad');
-      } else {
-        suspendedBanner.style.display = 'none';
-        setStatus(`Playing in 8D: ${track.title}`, 'ok');
-      }
-      return;
-    }
-
-    // Local file or direct audio URL inside Side Panel
-    remoteTelemetry = null;
-    suspendedBanner.style.display = 'none';
-    await chrome.runtime
-      .sendMessage({
-        type: 'SET_ACTIVE_LOCAL_SOURCE',
-        source: {
-          type: track.isLocal ? 'local' : 'direct',
-          tabId: null,
-          title: track.title,
-          artwork: track.artwork || null,
-          url: track.url
-        }
-      })
-      .catch(() => {});
-
-    ensureLocalGraph();
-    if (audioEl) {
-      audioEl.pause();
-    }
-
-    audioEl = new Audio();
-    if (!track.isLocal) {
-      audioEl.crossOrigin = 'anonymous';
-    }
-    audioEl.src = track.url;
-
-    if (srcNode) srcNode.disconnect();
-    srcNode = audioCtx.createMediaElementSource(audioEl);
-    srcNode.connect(analyser);
-
-    audioEl.onerror = () => {
-      track._error = true;
-      renderQueue();
-      setStatus('Error loading audio track. Skipping...', 'bad');
-      setTimeout(() => playNextLogic(), 1500);
-    };
-
-    audioEl.onended = () => playNextLogic();
-
-    if (autoPlay) {
-      await audioCtx.resume();
-      audioEl
-        .play()
-        .then(() => {
-          btnTogglePlay.innerHTML = '&#10074;&#10074;';
-          setStatus(`Playing: ${track.title}`, 'ok');
-        })
-        .catch(() => {
-          setStatus('Playback blocked — click the play button.', 'bad');
-        });
-    }
-  }
-
-  function playNextLogic() {
-    if (currentIndex < playlist.length - 1) {
-      loadTrack(currentIndex + 1, true);
-    } else {
-      btnTogglePlay.innerHTML = '&#9654;';
-    }
-  }
-
-  btnTogglePlay.addEventListener('click', async () => {
-    if (activeSource && activeSource.type === 'youtube') {
-      const res = await chrome.runtime.sendMessage({ type: 'YT_CONTROL', action: 'toggle' });
-      if (res && res.ok && res.state) {
-        btnTogglePlay.innerHTML = res.state.paused ? '&#9654;' : '&#10074;&#10074;';
-        suspendedBanner.style.display = res.state.audioSuspended ? 'flex' : 'none';
-      }
-      return;
-    }
-
-    if (playlist.length === 0) return;
-    if (currentIndex === -1) {
-      loadTrack(0, true);
-      return;
-    }
-
-    const currentTrack = playlist[currentIndex];
-    if (currentTrack && currentTrack.kind === 'youtube') {
-      loadTrack(currentIndex, true);
-      return;
-    }
-
-    ensureLocalGraph();
-    if (audioCtx.state === 'suspended') await audioCtx.resume();
-
-    if (!audioEl) {
-      loadTrack(currentIndex, true);
-      return;
-    }
-
-    if (audioEl.paused) {
-      await audioEl.play();
-      btnTogglePlay.innerHTML = '&#10074;&#10074;';
-    } else {
-      audioEl.pause();
-      btnTogglePlay.innerHTML = '&#9654;';
-    }
-  });
-
-  btnPrev.addEventListener('click', () => {
-    if (activeSource && activeSource.type === 'youtube' && remoteTelemetry && remoteTelemetry.currentTime > 3) {
-      chrome.runtime.sendMessage({ type: 'YT_CONTROL', action: 'seek', time: 0 }).catch(() => {});
-      return;
-    }
-    if (audioEl && audioEl.currentTime > 3) {
-      audioEl.currentTime = 0;
-    } else if (currentIndex > 0) {
-      loadTrack(currentIndex - 1, true);
-    }
-  });
-
-  btnNext.addEventListener('click', () => playNextLogic());
-
-  progressBar.addEventListener('click', (e) => {
-    const rect = progressBar.getBoundingClientRect();
-    const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-
-    if (activeSource && activeSource.type === 'youtube' && remoteTelemetry && remoteTelemetry.duration > 0) {
-      chrome.runtime
-        .sendMessage({
-          type: 'YT_CONTROL',
-          action: 'seek',
-          time: pos * remoteTelemetry.duration
-        })
-        .catch(() => {});
-      return;
-    }
-
-    if (audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
-      audioEl.currentTime = pos * audioEl.duration;
-    }
-  });
-
-  function formatTime(s) {
-    if (!Number.isFinite(s) || s < 0) return '0:00';
-    const mins = Math.floor(s / 60);
-    const secs = Math.floor(s % 60);
-    return mins + ':' + (secs < 10 ? '0' : '') + secs;
-  }
-
-  // ---------- VISUALIZER ----------
-  function drawVisualizer() {
-    requestAnimationFrame(drawVisualizer);
-    canvasCtx.clearRect(0, 0, visCanvas.width, visCanvas.height);
-
-    let dataArray = null;
-    if (activeSource && (activeSource.type === 'youtube' || activeSource.type === 'tabCapture')) {
-      if (remoteTelemetry) {
-        if (
-          activeSource.type === 'youtube' &&
-          Number.isFinite(remoteTelemetry.duration) &&
-          remoteTelemetry.duration > 0
-        ) {
-          const pct = (remoteTelemetry.currentTime / remoteTelemetry.duration) * 100;
-          progressFill.style.width = Math.min(100, pct) + '%';
-          timeCurrentEl.textContent = formatTime(remoteTelemetry.currentTime);
-          timeTotalEl.textContent = formatTime(remoteTelemetry.duration);
-        } else {
-          progressFill.style.width = '0%';
-          timeCurrentEl.textContent = '0:00';
-          timeTotalEl.textContent = '0:00';
-        }
-        if (Array.isArray(remoteTelemetry.fft) && remoteTelemetry.fft.length > 0) {
-          dataArray = remoteTelemetry.fft;
-        }
-      }
-    } else if (audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
-      const pct = (audioEl.currentTime / audioEl.duration) * 100;
-      progressFill.style.width = pct + '%';
-      timeCurrentEl.textContent = formatTime(audioEl.currentTime);
-      timeTotalEl.textContent = formatTime(audioEl.duration);
-      if (analyser && localFftBuf) {
-        analyser.getByteFrequencyData(localFftBuf);
-        dataArray = localFftBuf;
-      }
-    } else {
-      timeCurrentEl.textContent = '0:00';
-      timeTotalEl.textContent = '0:00';
-      progressFill.style.width = '0%';
-      if (analyser && localFftBuf) {
-        analyser.getByteFrequencyData(localFftBuf);
-        dataArray = localFftBuf;
-      }
-    }
-
-    if (!dataArray || dataArray.length === 0) return;
-
-    const bufferLength = dataArray.length;
-    const maxBarHeight = visCanvas.height * 0.9;
-    const barWidth = (visCanvas.width / bufferLength) * 0.4;
-    const centerX = visCanvas.width / 2;
-    const spacing = barWidth + 2.5;
-
-    canvasCtx.fillStyle = '#45e8c4';
-    for (let i = 0; i < bufferLength; i++) {
-      const val = dataArray[i] || 0;
-      const barHeight = (val / 255) * maxBarHeight;
-      const y = visCanvas.height - barHeight;
-      canvasCtx.fillRect(centerX + i * spacing, y, barWidth, barHeight);
-      if (i > 0) canvasCtx.fillRect(centerX - i * spacing, y, barWidth, barHeight);
-    }
-  }
-  requestAnimationFrame(drawVisualizer);
 
   // ---------- MANUAL DRAG ----------
   function handleManualPoint(clientX, clientY) {
@@ -1098,7 +422,6 @@
   }
   detectLoop();
 
-  // ---------- SPATIAL & SONAR RENDER LOOP ----------
   function renderLoop() {
     const now = performance.now();
     const dt = Math.max(0.001, Math.min((now - lastRenderMs) / 1000, 0.25));
@@ -1108,7 +431,7 @@
     const remoteDrivenOrbit =
       spatialConfig.mode === 'orbit' &&
       activeSource &&
-      (activeSource.type === 'youtube' || activeSource.type === 'tabCapture') &&
+      activeSource.type === 'tabCapture' &&
       remoteTelemetry &&
       remoteTelemetry.position;
 
@@ -1142,22 +465,9 @@
     }
 
     updateVisual(smX, smY, smZ);
-    updateLocalAudio(smX, smY, smZ);
     requestAnimationFrame(renderLoop);
   }
   requestAnimationFrame(renderLoop);
-
-  function updateLocalAudio(x, y, z) {
-    if (!panner || !audioCtx) return;
-    const now = audioCtx.currentTime;
-    if (panner.positionX) {
-      panner.positionX.setTargetAtTime(x, now, 0.05);
-      panner.positionY.setTargetAtTime(y, now, 0.05);
-      panner.positionZ.setTargetAtTime(z, now, 0.05);
-    } else {
-      panner.setPosition(x, y, z);
-    }
-  }
 
   function updateVisual(x, y, z) {
     xValEl.textContent = x.toFixed(1);
@@ -1184,7 +494,6 @@
     trail.style.opacity = Math.max(0.05, 0.25 - yEffect * 0.02);
   }
 
-  // ---------- INIT HYDRATION ----------
   async function init() {
     connectPort();
     try {
@@ -1200,15 +509,9 @@
           syncMasterToggleUI();
           setMode(spatialConfig.mode || 'track', false);
         }
-        if (Array.isArray(res.playlist)) {
-          playlist = res.playlist;
-          currentIndex = typeof res.currentIndex === 'number' ? res.currentIndex : -1;
-          renderQueue();
-        }
         currentActiveTab = res.activeTab || null;
         activeSource = res.activeSource || null;
         renderActiveTabCard();
-        syncPlayerMetaFromSource();
       }
     } catch (_) {}
   }

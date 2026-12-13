@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "LocoTunes — 8D Spatial Audio",
   "version": "1.0.0",
-  "description": "True 2D/4D/8D spherical HRTF spatial audio for YouTube, browser tabs, and local music — with head tracking, manual drag, and auto orbit.",
+  "description": "True 2D/4D/8D spherical HRTF spatial audio for browser tabs via tabCapture and offscreen Web Audio — with optional webcam head tracking.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -28,25 +28,6 @@
     "activeTab",
     "tabCapture",
     "offscreen",
-    "storage",
-    "scripting"
-  ],
-  "host_permissions": [
-    "https://www.youtube.com/*",
-    "https://music.youtube.com/*",
-    "https://itunes.apple.com/*"
-  ],
-  "content_scripts": [
-    {
-      "matches": [
-        "https://www.youtube.com/*",
-        "https://music.youtube.com/*"
-      ],
-      "js": [
-        "src/spatial-math.js",
-        "src/youtube-content.js"
-      ],
-      "run_at": "document_idle"
-    }
+    "storage"
   ]
 }
