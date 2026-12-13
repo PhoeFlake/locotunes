@@ -15,16 +15,97 @@
   }
 
   /**
+   * Builds a 5-point head tracking calibration profile from { center, left, right, up, down }.
+   * Auto-detects camera polarity and normalizes asymmetric left/right/up/down travel spans.
+   */
+  function computeCalibrationProfile(samples) {
+    const s = samples || {};
+    const centerYaw = s.center && Number.isFinite(s.center.yaw) ? s.center.yaw : 0;
+    const centerPitch = s.center && Number.isFinite(s.center.pitch) ? s.center.pitch : 0;
+
+    const leftYaw = s.left && Number.isFinite(s.left.yaw) ? s.left.yaw : centerYaw - 0.12;
+    const rightYaw = s.right && Number.isFinite(s.right.yaw) ? s.right.yaw : centerYaw + 0.12;
+    const upPitch = s.up && Number.isFinite(s.up.pitch) ? s.up.pitch : centerPitch - 0.08;
+    const downPitch = s.down && Number.isFinite(s.down.pitch) ? s.down.pitch : centerPitch + 0.08;
+
+    const leftDelta = leftYaw - centerYaw;
+    const rightDelta = rightYaw - centerYaw;
+    const yawSign = rightDelta - leftDelta >= 0 ? 1 : -1;
+
+    const upDelta = upPitch - centerPitch;
+    const downDelta = downPitch - centerPitch;
+    const pitchSign = upDelta - downDelta >= 0 ? 1 : -1;
+
+    return {
+      centerYaw,
+      centerPitch,
+      yawSign,
+      leftSpan: clamp(Math.abs(leftDelta), 0.025, 1.5),
+      rightSpan: clamp(Math.abs(rightDelta), 0.025, 1.5),
+      pitchSign,
+      upSpan: clamp(Math.abs(upDelta), 0.025, 1.5),
+      downSpan: clamp(Math.abs(downDelta), 0.025, 1.5),
+      calibratedAt: Date.now()
+    };
+  }
+
+  /**
    * Filters raw yaw/pitch head tracking readings with baseline offset,
-   * dead zone, exponential smoothing, axis inversion, and sensitivity.
+   * optional 5-point calibration profile, dead zone, exponential smoothing,
+   * axis inversion, and sensitivity.
    */
   function applyHeadTrackingFilter(rawYaw, rawPitch, baseline, prevSmoothed, opts) {
     const o = opts || {};
-    const deadZone = Number.isFinite(o.deadZone) ? clamp(o.deadZone, 0, 0.25) : 0.025;
     const smoothing = Number.isFinite(o.smoothing) ? clamp(o.smoothing, 0.05, 1) : 0.25;
     const sens = Number.isFinite(o.sensitivity) ? clamp(o.sensitivity, 0.5, 12) : 3;
+    const cal = o.calibration && Number.isFinite(o.calibration.leftSpan) ? o.calibration : null;
+
+    if (cal) {
+      const baseYaw = baseline && Number.isFinite(baseline.yaw) ? baseline.yaw : cal.centerYaw;
+      const basePitch = baseline && Number.isFinite(baseline.pitch) ? baseline.pitch : cal.centerPitch;
+
+      const signedYaw = ((Number.isFinite(rawYaw) ? rawYaw : baseYaw) - baseYaw) * (cal.yawSign || 1);
+      const signedPitch = ((Number.isFinite(rawPitch) ? rawPitch : basePitch) - basePitch) * (cal.pitchSign || 1);
+
+      const rawNormYaw = clamp(
+        signedYaw / (signedYaw >= 0 ? cal.rightSpan : cal.leftSpan),
+        -1.25,
+        1.25
+      );
+      const rawNormPitch = clamp(
+        signedPitch / (signedPitch >= 0 ? cal.upSpan : cal.downSpan),
+        -1.25,
+        1.25
+      );
+
+      const normDz = clamp((Number.isFinite(o.deadZone) ? o.deadZone : 0.025) * 4, 0, 0.4);
+      const activeYaw = applyDeadZone(rawNormYaw, normDz);
+      const activePitch = applyDeadZone(rawNormPitch, normDz);
+
+      const prevYaw = prevSmoothed && Number.isFinite(prevSmoothed.yaw) ? prevSmoothed.yaw : 0;
+      const prevPitch = prevSmoothed && Number.isFinite(prevSmoothed.pitch) ? prevSmoothed.pitch : 0;
+
+      const yaw = prevYaw + (activeYaw - prevYaw) * smoothing;
+      const pitch = prevPitch + (activePitch - prevPitch) * smoothing;
+
+      // Positive yawSign-normalized means user turned right -> sound pans left (-X)
+      const signX = o.invertX ? 1 : -1;
+      // Positive pitchSign-normalized means user tilted up -> sound moves up (+Y)
+      const signY = o.invertY ? -1 : 1;
+      const limit = sens * 1.25;
+
+      return {
+        yaw: yaw || 0,
+        pitch: pitch || 0,
+        x: clamp(signX * yaw * sens, -limit, limit) || 0,
+        y: clamp(signY * pitch * sens, -limit, limit) || 0,
+        z: -2
+      };
+    }
+
+    const deadZone = Number.isFinite(o.deadZone) ? clamp(o.deadZone, 0, 0.25) : 0.025;
     const signX = o.invertX ? 1 : -1;
-    const signY = o.invertY ? 1 : -1;
+    const signY = o.invertY ? -1 : 1;
 
     const baseYaw = baseline && Number.isFinite(baseline.yaw) ? baseline.yaw : 0;
     const basePitch = baseline && Number.isFinite(baseline.pitch) ? baseline.pitch : 0;
@@ -50,9 +131,6 @@
 
   /**
    * Computes target (x, y, z) coordinates for 2D, 4D, and 8D orbit modes.
-   * - 2d: left/right sweep only
-   * - 4d: full horizontal circle with radius breathing between 0.6x and 1.4x
-   * - 8d: 4D horizontal breathing circle plus slower, larger-amplitude elevation
    */
   function computeOrbitTarget(clockT, orbitType, radius, speed, direction) {
     const safeT = Number.isFinite(clockT) ? clockT : 0;
@@ -78,15 +156,13 @@
       return { x, y: 0, z };
     }
 
-    // 8D: independent slower elevation frequency (0.37x) with larger amplitude (1.15x)
     const y = Math.sin(t * 0.37) * (safeRadius * 1.15);
     return { x, y, z };
   }
 
   /**
    * Computes psychoacoustic cues (front/back LPF, elevation 7.5kHz peaking EQ,
-   * distance/backness reverb send, and loudness-matched direct compensation)
-   * so 2D, 4D, and 8D sound clearly distinct while keeping volume independent of radius.
+   * distance/backness reverb send, and loudness-matched direct compensation).
    */
   function computeAcousticCues(pos, opts) {
     const p = pos || { x: 0, y: 0, z: -2 };
@@ -100,23 +176,16 @@
     const brightness = Number.isFinite(o.brightness) ? clamp(o.brightness, 0, 1) : 0.6;
 
     const dist = Math.hypot(x, y, z) || 0.001;
-    // 0 when directly in front (-Z), 1 when directly behind (+Z)
     const backness = clamp((z / dist + 1) / 2, 0, 1);
     const elevNorm = clamp(y / dist, -1, 1);
     const distNorm = clamp((dist - 0.6) / 10, 0, 1);
 
-    // Front (~16 kHz) -> behind (~5 kHz at depth=0.8) + slight distance air damping
     const depthScale = clamp(depth / 0.8, 0, 1.15);
     const lowpassHz = clamp(16000 - backness * 11000 * depthScale - distNorm * 800 * depth, 3200, 18000);
-
-    // Peaking EQ around 7.5 kHz rises with elevation
     const elevGainDb = clamp(elevNorm * 6.5 * (0.35 + 0.65 * brightness), -4.5, 7.5);
 
-    // Reverb send rises with distance and when behind the listener
     const rawSend = (0.06 + 0.36 * distNorm + 0.3 * backness) * (0.15 + 1.15 * space);
     const reverbSend = space <= 0.001 ? 0 : clamp(rawSend, 0, 0.85);
-
-    // Compensate direct path slightly as reverb increases so total wet loudness stays constant
     const directCompensation = clamp(1 / Math.sqrt(1 + reverbSend * reverbSend * 0.55), 0.72, 1);
 
     return {
@@ -151,6 +220,7 @@
 
   const api = {
     clamp,
+    computeCalibrationProfile,
     applyHeadTrackingFilter,
     computeOrbitTarget,
     computeAcousticCues,

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>LocoTunes — 8D Spatial Audio</title>
-  <link rel="stylesheet" href="src/sidepanel.css">
+  <link rel="stylesheet" href="src/popup.css">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
     </svg>
     <div class="brand-titles">
       <div class="eyebrow">LOCOTUNES</div>
-      <span class="brand-sub">8D Spatial Audio</span>
+      <span class="brand-sub">Works on any audio tab</span>
     </div>
   </div>
 
@@ -58,7 +58,9 @@
       <circle id="trail" class="source-trail" cx="100" cy="30" r="12"/>
       <circle id="dot" class="source-dot" cx="100" cy="30" r="6"/>
     </svg>
-    <div class="cam-badge" id="camBadge" style="display:none;"><video id="video" autoplay muted playsinline></video></div>
+    <div class="cam-badge" id="camBadge" style="display:none;">
+      <img id="camPreviewImg" alt="Live camera preview" src="">
+    </div>
     <div class="face-flag" id="faceFlag" style="display:none;">camera off</div>
   </div>
 
@@ -111,7 +113,7 @@
 
     <div class="inline-row">
       <span class="row-label">Direction</span>
-      <button id="btnDirection" class="secondary-btn" type="button">Clockwise</button>
+      <button id="btnDirection" class="secondary-btn compact-btn" type="button">Clockwise</button>
     </div>
   </section>
 
@@ -133,8 +135,27 @@
     </div>
 
     <div class="inline-row">
-      <span class="row-label">Neutral pose</span>
-      <button id="btnRecenter" class="secondary-btn" type="button" disabled>Recenter</button>
+      <button id="btnCalibrate" class="secondary-btn flex-btn" type="button" disabled>Calibrate</button>
+      <button id="btnRecenter" class="secondary-btn flex-btn" type="button" disabled>Recenter</button>
+    </div>
+
+    <!-- 5-Step Guided Calibration Card -->
+    <div class="cal-card" id="calibrationCard" style="display:none;">
+      <div class="cal-header">
+        <span class="cal-title" id="calStepTitle">Step 1/5 — Center</span>
+        <div class="cal-dots" id="calDots" aria-hidden="true">
+          <span class="cal-dot active"></span>
+          <span class="cal-dot"></span>
+          <span class="cal-dot"></span>
+          <span class="cal-dot"></span>
+          <span class="cal-dot"></span>
+        </div>
+      </div>
+      <div class="helper-line" id="calInstruction">Look straight at your screen, then click Capture.</div>
+      <div class="inline-row">
+        <button id="btnCalCapture" class="secondary-btn flex-btn active-teal" type="button">Capture</button>
+        <button id="btnCalCancel" class="secondary-btn compact-btn" type="button">Cancel</button>
+      </div>
     </div>
 
     <div class="field">
@@ -154,9 +175,10 @@
           <input type="range" id="deadZoneSlider" min="0" max="0.1" step="0.005" value="0.025">
         </div>
         <div class="inline-row">
-          <button id="btnInvertX" class="secondary-btn toggle-chip" type="button" aria-pressed="false">Invert X</button>
-          <button id="btnInvertY" class="secondary-btn toggle-chip" type="button" aria-pressed="false">Invert Y</button>
+          <button id="btnInvertX" class="secondary-btn flex-btn toggle-chip" type="button" aria-pressed="false">Invert X</button>
+          <button id="btnInvertY" class="secondary-btn flex-btn toggle-chip" type="button" aria-pressed="false">Invert Y</button>
         </div>
+        <button id="btnResetCal" class="secondary-btn full" type="button" disabled>Reset calibration</button>
       </div>
     </details>
   </section>
@@ -194,12 +216,14 @@
 </main>
 
 <footer class="app-footer">
-  <button id="btnHoldCompare" class="compare-btn" type="button">Hold to compare</button>
+  <div class="footer-actions">
+    <button id="btnHoldCompare" class="compare-btn" type="button">Hold to compare</button>
+    <button id="btnShortcuts" class="shortcuts-btn" type="button" title="Configure keyboard shortcuts (Alt+Shift+S / Alt+Shift+B)">Shortcuts</button>
+  </div>
   <div class="presets-row" id="presetsRow" role="group" aria-label="Spatial presets"></div>
 </footer>
 
-<script src="vendor/face-api.min.js"></script>
 <script src="src/spatial-math.js"></script>
-<script src="src/sidepanel.js"></script>
+<script src="src/popup.js"></script>
 </body>
 </html>

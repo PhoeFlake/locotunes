@@ -32,6 +32,14 @@
     '8d': '8D: Full sphere with elevation and depth'
   };
 
+  const CALIBRATION_STEPS = [
+    { key: 'center', title: 'Step 1/5 — Center', hint: 'Look straight at your screen, then click Capture.' },
+    { key: 'left', title: 'Step 2/5 — Left', hint: 'Turn your head comfortably left, then click Capture.' },
+    { key: 'right', title: 'Step 3/5 — Right', hint: 'Turn your head comfortably right, then click Capture.' },
+    { key: 'up', title: 'Step 4/5 — Up', hint: 'Tilt your head comfortably up, then click Capture.' },
+    { key: 'down', title: 'Step 5/5 — Down', hint: 'Tilt your head comfortably down, then click Capture.' }
+  ];
+
   const TAB_ORDER = ['orbit', 'head', 'drag', 'sound'];
 
   // Single source of truth
@@ -47,6 +55,7 @@
     headDeadZone: 0.025,
     invertX: false,
     invertY: false,
+    calibration: null,
     dragHeight: 0,
     space: 0.6,
     depth: 0.8,
@@ -61,19 +70,14 @@
   let currentActiveTab = null;
   let activeSource = null;
   let testSoundActive = false;
+  let headTrackingActive = false;
   let remoteTelemetry = null;
   let compareSavedEnabled = null;
 
-  // Head tracking runtime state
-  let baselineYaw = 0;
-  let baselinePitch = 0;
-  let lastRawYaw = 0;
-  let lastRawPitch = 0;
-  let filteredHead = { yaw: 0, pitch: 0 };
-  let modelsReady = false;
-  let camReady = false;
-  let camStream = null;
-  let awaitingCameraPermission = false;
+  // Calibration runtime state
+  let calibrationStepIdx = -1;
+  let calibrationSamples = {};
+  let recentHeadFrames = [];
 
   // Local radar state
   let clockT = 0;
@@ -83,7 +87,7 @@
   let smZ = -2;
   let lastTargetPushMs = 0;
 
-  // DOM elements
+  // DOM
   const headphonesBanner = document.getElementById('headphonesBanner');
   const btnDismissHint = document.getElementById('btnDismissHint');
   const btnMasterSwitch = document.getElementById('btnMasterSwitch');
@@ -95,7 +99,7 @@
   const dot = document.getElementById('dot');
   const trail = document.getElementById('trail');
   const camBadge = document.getElementById('camBadge');
-  const video = document.getElementById('video');
+  const camPreviewImg = document.getElementById('camPreviewImg');
   const faceFlag = document.getElementById('faceFlag');
   const btnSpatializeTab = document.getElementById('btnSpatializeTab');
   const led = document.getElementById('led');
@@ -116,7 +120,7 @@
     manual: document.getElementById('dot-drag')
   };
 
-  // Orbit controls
+  // Orbit
   const dimButtons = Array.from(document.querySelectorAll('[data-dim]'));
   const orbitHint = document.getElementById('orbitHint');
   const speedSlider = document.getElementById('speedSlider');
@@ -125,10 +129,17 @@
   const widthVal = document.getElementById('widthVal');
   const btnDirection = document.getElementById('btnDirection');
 
-  // Head controls
+  // Head + Calibration
   const btnCameraSwitch = document.getElementById('btnCameraSwitch');
   const cameraSwitchLabel = document.getElementById('cameraSwitchLabel');
+  const btnCalibrate = document.getElementById('btnCalibrate');
   const btnRecenter = document.getElementById('btnRecenter');
+  const calibrationCard = document.getElementById('calibrationCard');
+  const calStepTitle = document.getElementById('calStepTitle');
+  const calInstruction = document.getElementById('calInstruction');
+  const calDots = Array.from(document.querySelectorAll('#calDots .cal-dot'));
+  const btnCalCapture = document.getElementById('btnCalCapture');
+  const btnCalCancel = document.getElementById('btnCalCancel');
   const sensSlider = document.getElementById('sensSlider');
   const sensVal = document.getElementById('sensVal');
   const smoothingSlider = document.getElementById('smoothingSlider');
@@ -137,12 +148,13 @@
   const deadZoneVal = document.getElementById('deadZoneVal');
   const btnInvertX = document.getElementById('btnInvertX');
   const btnInvertY = document.getElementById('btnInvertY');
+  const btnResetCal = document.getElementById('btnResetCal');
 
-  // Drag controls
+  // Drag
   const heightSlider = document.getElementById('heightSlider');
   const heightVal = document.getElementById('heightVal');
 
-  // Sound controls
+  // Sound
   const spaceSlider = document.getElementById('spaceSlider');
   const spaceVal = document.getElementById('spaceVal');
   const depthSlider = document.getElementById('depthSlider');
@@ -153,15 +165,16 @@
   const volumeVal = document.getElementById('volumeVal');
   const btnTestSound = document.getElementById('btnTestSound');
 
-  // Footer controls
+  // Footer
   const btnHoldCompare = document.getElementById('btnHoldCompare');
+  const btnShortcuts = document.getElementById('btnShortcuts');
   const presetsRow = document.getElementById('presetsRow');
 
   // Port messaging
   let port = null;
   function connectPort() {
     try {
-      port = chrome.runtime.connect({ name: 'locotunes-sidepanel' });
+      port = chrome.runtime.connect({ name: 'locotunes-popup' });
       port.onMessage.addListener(handlePortMessage);
       port.onDisconnect.addListener(() => {
         port = null;
@@ -177,37 +190,47 @@
       renderHero();
     } else if (msg.type === 'ACTIVE_SOURCE_CHANGED') {
       activeSource = msg.activeSource;
-      if (!activeSource && !testSoundActive) remoteTelemetry = null;
+      if (!activeSource && !testSoundActive && !headTrackingActive) remoteTelemetry = null;
       renderHero();
     } else if (msg.type === 'TEST_SOUND_CHANGED') {
       testSoundActive = Boolean(msg.active);
-      if (!testSoundActive && !activeSource) remoteTelemetry = null;
+      if (!testSoundActive && !activeSource && !headTrackingActive) remoteTelemetry = null;
       renderSoundButton();
       renderHero();
+    } else if (msg.type === 'HEAD_TRACKING_CHANGED') {
+      headTrackingActive = Boolean(msg.active);
+      if (!headTrackingActive) cancelCalibration();
+      renderSettings();
     } else if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
       settings = { ...settings, ...msg.settings, target: { ...settings.target, ...(msg.settings.target || {}) } };
-      if (settings.mode !== 'track' && camReady) {
-        stopCamera();
-      }
       renderSettings();
     } else if (msg.type === 'REMOTE_TELEMETRY') {
       remoteTelemetry = msg.payload || null;
-      if (remoteTelemetry && typeof remoteTelemetry.testSoundActive === 'boolean') {
-        if (remoteTelemetry.testSoundActive !== testSoundActive) {
+      if (remoteTelemetry) {
+        if (typeof remoteTelemetry.testSoundActive === 'boolean' && remoteTelemetry.testSoundActive !== testSoundActive) {
           testSoundActive = remoteTelemetry.testSoundActive;
           renderSoundButton();
         }
+        if (remoteTelemetry.headState) {
+          const hs = remoteTelemetry.headState;
+          if (hs.camReady !== headTrackingActive) {
+            headTrackingActive = Boolean(hs.camReady);
+            renderSettings();
+          }
+          if (hs.previewDataUrl) {
+            camPreviewImg.src = hs.previewDataUrl;
+          }
+          if (hs.camReady) {
+            setFaceFlag(hs.faceLocked ? 'locked' : 'no face', hs.faceLocked ? 'ok' : 'bad');
+            if (hs.faceLocked && Number.isFinite(hs.rawYaw) && Number.isFinite(hs.rawPitch)) {
+              recentHeadFrames.push({ yaw: hs.rawYaw, pitch: hs.rawPitch });
+              if (recentHeadFrames.length > 8) recentHeadFrames.shift();
+            }
+          }
+        }
       }
-    } else if (msg.type === 'CAMERA_PERMISSION_GRANTED') {
-      handleCameraPermissionGranted();
     }
   }
-
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === 'CAMERA_PERMISSION_GRANTED') {
-      handleCameraPermissionGranted();
-    }
-  });
 
   function setStatus(msg, state, actionLabel, actionCb) {
     statusText.textContent = msg;
@@ -248,17 +271,14 @@
   }
 
   function renderSettings() {
-    // Master switch
     const enabled = Boolean(settings.enabled);
     btnMasterSwitch.setAttribute('aria-checked', String(enabled));
     masterSwitchLabel.textContent = enabled ? 'On' : 'Off';
 
-    // Mode live dots
     Object.entries(modeDots).forEach(([modeKey, dotEl]) => {
       if (dotEl) dotEl.classList.toggle('active', settings.mode === modeKey);
     });
 
-    // Orbit tab
     const orbitType = settings.orbitType || '8d';
     dimButtons.forEach((btn) => {
       const active = btn.dataset.dim === orbitType;
@@ -273,12 +293,17 @@
     widthVal.textContent = Number(settings.width).toFixed(1) + 'x';
     btnDirection.textContent = settings.direction === -1 ? 'Counter-clockwise' : 'Clockwise';
 
-    // Head tab
-    btnCameraSwitch.setAttribute('aria-checked', String(camReady));
-    cameraSwitchLabel.textContent = camReady ? 'On' : 'Off';
-    camBadge.style.display = camReady ? 'block' : 'none';
-    faceFlag.style.display = camReady ? 'block' : 'none';
-    btnRecenter.disabled = !camReady;
+    btnCameraSwitch.setAttribute('aria-checked', String(headTrackingActive));
+    cameraSwitchLabel.textContent = headTrackingActive ? 'On' : 'Off';
+    camBadge.style.display = headTrackingActive ? 'block' : 'none';
+    faceFlag.style.display = headTrackingActive ? 'block' : 'none';
+    btnCalibrate.disabled = !headTrackingActive;
+    btnRecenter.disabled = !headTrackingActive;
+
+    const isCalibrated = Boolean(settings.calibration && Number.isFinite(settings.calibration.leftSpan));
+    btnCalibrate.textContent = isCalibrated ? 'Calibrated ✓' : 'Calibrate';
+    btnCalibrate.classList.toggle('active-teal', isCalibrated);
+    btnResetCal.disabled = !isCalibrated;
 
     sensSlider.value = String(settings.sensitivity);
     sensVal.textContent = Number(settings.sensitivity).toFixed(1) + 'x';
@@ -289,11 +314,9 @@
     btnInvertX.setAttribute('aria-pressed', String(Boolean(settings.invertX)));
     btnInvertY.setAttribute('aria-pressed', String(Boolean(settings.invertY)));
 
-    // Drag tab
     heightSlider.value = String(settings.dragHeight);
     heightVal.textContent = Number(settings.dragHeight).toFixed(1);
 
-    // Sound tab
     spaceSlider.value = String(settings.space);
     spaceVal.textContent = Math.round(settings.space * 100) + '%';
     depthSlider.value = String(settings.depth);
@@ -303,16 +326,73 @@
     volumeSlider.value = String(settings.volume);
     volumeVal.textContent = Math.round(settings.volume * 100) + '%';
 
+    renderCalibrationCard();
     renderPresets();
   }
 
-  function renderHero() {
-    const isCapturingThisTab =
-      activeSource &&
-      activeSource.type === 'tabCapture' &&
-      currentActiveTab &&
-      activeSource.tabId === currentActiveTab.id;
+  function renderCalibrationCard() {
+    if (calibrationStepIdx < 0 || calibrationStepIdx >= CALIBRATION_STEPS.length || !headTrackingActive) {
+      calibrationCard.style.display = 'none';
+      return;
+    }
+    const step = CALIBRATION_STEPS[calibrationStepIdx];
+    calibrationCard.style.display = 'flex';
+    calStepTitle.textContent = step.title;
+    calInstruction.textContent = step.hint;
+    calDots.forEach((dotEl, i) => {
+      dotEl.classList.toggle('done', i < calibrationStepIdx);
+      dotEl.classList.toggle('active', i === calibrationStepIdx);
+    });
+    btnCalCapture.textContent = calibrationStepIdx === CALIBRATION_STEPS.length - 1 ? 'Finish' : 'Capture';
+  }
 
+  function startCalibration() {
+    if (!headTrackingActive) return;
+    calibrationStepIdx = 0;
+    calibrationSamples = {};
+    renderCalibrationCard();
+    setStatus('Calibration started — follow the 5 steps.', null);
+  }
+
+  function cancelCalibration() {
+    if (calibrationStepIdx === -1) return;
+    calibrationStepIdx = -1;
+    calibrationSamples = {};
+    renderCalibrationCard();
+  }
+
+  function captureCalibrationStep() {
+    if (calibrationStepIdx < 0 || !headTrackingActive) return;
+    const hs = remoteTelemetry && remoteTelemetry.headState;
+    if ((!hs || !hs.faceLocked) && recentHeadFrames.length === 0) {
+      setStatus('Center your face in the camera first.', 'bad');
+      return;
+    }
+
+    let avgYaw = hs && Number.isFinite(hs.rawYaw) ? hs.rawYaw : 0;
+    let avgPitch = hs && Number.isFinite(hs.rawPitch) ? hs.rawPitch : 0;
+    if (recentHeadFrames.length > 0) {
+      avgYaw = recentHeadFrames.reduce((acc, f) => acc + f.yaw, 0) / recentHeadFrames.length;
+      avgPitch = recentHeadFrames.reduce((acc, f) => acc + f.pitch, 0) / recentHeadFrames.length;
+    }
+
+    const step = CALIBRATION_STEPS[calibrationStepIdx];
+    calibrationSamples[step.key] = { yaw: avgYaw, pitch: avgPitch };
+    recentHeadFrames = [];
+
+    if (calibrationStepIdx < CALIBRATION_STEPS.length - 1) {
+      calibrationStepIdx++;
+      renderCalibrationCard();
+    } else {
+      const profile = MathLib.computeCalibrationProfile(calibrationSamples);
+      calibrationStepIdx = -1;
+      calibrationSamples = {};
+      patchSettings({ calibration: profile });
+      setStatus('Head tracking calibrated.', 'ok');
+    }
+  }
+
+  function renderHero() {
     const isAnyCapturing = Boolean(activeSource && activeSource.type === 'tabCapture');
 
     if (currentActiveTab) {
@@ -330,7 +410,7 @@
       btnSpatializeTab.disabled = !isAnyCapturing;
     }
 
-    if (isCapturingThisTab || isAnyCapturing) {
+    if (isAnyCapturing) {
       btnSpatializeTab.textContent = 'Stop';
       btnSpatializeTab.classList.add('stopping');
     } else {
@@ -383,9 +463,6 @@
         activePresetId = preset.id;
         const v = preset.values || {};
         const nextMode = v.mode || settings.mode;
-        if (nextMode !== 'track' && camReady) {
-          stopCamera();
-        }
         patchSettings(v, { clearPreset: false });
         const targetTab = nextMode === 'track' ? 'head' : nextMode === 'manual' ? 'drag' : 'orbit';
         if (activeTabName !== 'sound') {
@@ -450,14 +527,18 @@
       panel.hidden = !show;
     });
 
+    chrome.runtime
+      .sendMessage({ type: 'SET_PREVIEW_ENABLED', enabled: tabName === 'head' })
+      .catch(() => {});
+
     if (syncMode) {
       if (tabName === 'orbit' && settings.mode !== 'orbit') {
-        if (camReady) stopCamera();
+        cancelCalibration();
         patchSettings({ mode: 'orbit' });
       } else if (tabName === 'head' && settings.mode !== 'track') {
         patchSettings({ mode: 'track' });
       } else if (tabName === 'drag' && settings.mode !== 'manual') {
-        if (camReady) stopCamera();
+        cancelCalibration();
         patchSettings({ mode: 'manual' });
       }
     }
@@ -513,7 +594,7 @@
     setStatus(`Spatializing: ${activeSource.title}`, 'ok');
   });
 
-  // Orbit controls
+  // Orbit
   dimButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       patchSettings({ orbitType: btn.dataset.dim });
@@ -525,28 +606,84 @@
     patchSettings({ direction: settings.direction === -1 ? 1 : -1 });
   });
 
-  // Head controls
-  btnCameraSwitch.addEventListener('click', () => {
-    if (camReady) {
-      stopCamera();
+  // Head + Offscreen camera control
+  async function startCameraFlow() {
+    setStatus('Checking camera permission...', null);
+
+    if (navigator.permissions && navigator.permissions.query) {
+      try {
+        const perm = await navigator.permissions.query({ name: 'camera' });
+        if (perm.state === 'denied') {
+          setStatus('Camera blocked in Chrome settings.', 'bad', 'Retry', startCameraFlow);
+          return;
+        }
+        if (perm.state === 'prompt') {
+          setStatus('Allow camera access in the opened tab.', null);
+          chrome.runtime.sendMessage({ type: 'OPEN_CAMERA_PERMISSION' }).catch(() => {});
+          return;
+        }
+      } catch (_) {}
+    }
+
+    setStatus('Starting offscreen head tracking...', null);
+    const res = await chrome.runtime.sendMessage({
+      type: 'START_HEAD_TRACKING',
+      previewEnabled: activeTabName === 'head'
+    });
+
+    if (!res || !res.ok) {
+      if (res && res.needsPermission) {
+        setStatus('Camera permission required.', 'bad', 'Allow', () => {
+          chrome.runtime.sendMessage({ type: 'OPEN_CAMERA_PERMISSION' }).catch(() => {});
+        });
+        chrome.runtime.sendMessage({ type: 'OPEN_CAMERA_PERMISSION' }).catch(() => {});
+      } else {
+        setStatus((res && res.error) || 'Camera start failed.', 'bad', 'Retry', startCameraFlow);
+      }
+      return;
+    }
+
+    headTrackingActive = true;
+    renderSettings();
+    setStatus(
+      settings.calibration ? 'Head tracking active (calibrated).' : 'Head tracking active — try Calibrate.',
+      'ok'
+    );
+  }
+
+  btnCameraSwitch.addEventListener('click', async () => {
+    if (headTrackingActive) {
+      cancelCalibration();
+      await chrome.runtime.sendMessage({ type: 'STOP_HEAD_TRACKING' }).catch(() => {});
+      headTrackingActive = false;
+      renderSettings();
       setStatus('Camera stopped.', null);
     } else {
       startCameraFlow();
     }
   });
+
+  btnCalibrate.addEventListener('click', startCalibration);
+  btnCalCapture.addEventListener('click', captureCalibrationStep);
+  btnCalCancel.addEventListener('click', cancelCalibration);
+  btnResetCal.addEventListener('click', () => {
+    cancelCalibration();
+    patchSettings({ calibration: null });
+    setStatus('Calibration reset.', null);
+  });
+
   btnRecenter.addEventListener('click', () => {
-    baselineYaw = lastRawYaw;
-    baselinePitch = lastRawPitch;
-    filteredHead = { yaw: 0, pitch: 0 };
+    chrome.runtime.sendMessage({ type: 'RECENTER_HEAD' }).catch(() => {});
     setStatus('Head tracking recentered.', 'ok');
   });
+
   sensSlider.addEventListener('input', () => patchSettings({ sensitivity: parseFloat(sensSlider.value) }));
   smoothingSlider.addEventListener('input', () => patchSettings({ headSmoothing: parseFloat(smoothingSlider.value) }));
   deadZoneSlider.addEventListener('input', () => patchSettings({ headDeadZone: parseFloat(deadZoneSlider.value) }));
   btnInvertX.addEventListener('click', () => patchSettings({ invertX: !settings.invertX }));
   btnInvertY.addEventListener('click', () => patchSettings({ invertY: !settings.invertY }));
 
-  // Drag controls
+  // Drag
   heightSlider.addEventListener('input', () => {
     const h = parseFloat(heightSlider.value);
     patchSettings({
@@ -555,7 +692,7 @@
     });
   });
 
-  // Sound controls
+  // Sound
   spaceSlider.addEventListener('input', () => patchSettings({ space: parseFloat(spaceSlider.value) }));
   depthSlider.addEventListener('input', () => patchSettings({ depth: parseFloat(depthSlider.value) }));
   brightnessSlider.addEventListener('input', () => patchSettings({ brightness: parseFloat(brightnessSlider.value) }));
@@ -572,7 +709,7 @@
     setStatus(testSoundActive ? 'Playing pink noise test loop.' : 'Test sound stopped.', testSoundActive ? 'ok' : null);
   });
 
-  // Hold to compare
+  // Footer
   function beginCompare() {
     if (compareSavedEnabled !== null) return;
     compareSavedEnabled = settings.enabled;
@@ -609,7 +746,11 @@
   });
   window.addEventListener('blur', endCompare);
 
-  // ---------- SONAR MANUAL DRAG ----------
+  btnShortcuts.addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'OPEN_SHORTCUTS_PAGE' }).catch(() => {});
+  });
+
+  // ---------- SONAR DRAG ----------
   function handleManualPoint(clientX, clientY) {
     const rect = sonarWrap.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
@@ -642,171 +783,6 @@
     dragging = false;
   });
 
-  // ---------- HEAD TRACKING ----------
-  function formatError(err, fallback) {
-    if (!err) return fallback;
-    const name = err.name ? `${err.name}: ` : '';
-    const msg = err.message || String(err);
-    return `${name}${msg}` || fallback;
-  }
-
-  async function loadModels() {
-    if (modelsReady) return;
-    if (faceapi.tf && typeof faceapi.tf.setBackend === 'function') {
-      try {
-        await faceapi.tf.setBackend('webgl');
-      } catch (_) {
-        await faceapi.tf.setBackend('cpu');
-      }
-      await faceapi.tf.ready();
-    }
-    const modelPath = new URL(chrome.runtime.getURL('models')).pathname;
-    await faceapi.nets.tinyFaceDetector.loadFromUri(modelPath);
-    await faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelPath);
-    modelsReady = true;
-  }
-
-  function stopCamera() {
-    if (camStream) {
-      camStream.getTracks().forEach((tr) => tr.stop());
-      camStream = null;
-    }
-    video.srcObject = null;
-    camReady = false;
-    filteredHead = { yaw: 0, pitch: 0 };
-    setFaceFlag('camera off');
-    renderSettings();
-  }
-
-  function handleCameraPermissionGranted() {
-    if (!awaitingCameraPermission) return;
-    awaitingCameraPermission = false;
-    setStatus('Camera allowed — starting head tracking...', null);
-    setTimeout(() => {
-      startCameraFlow();
-    }, 250);
-  }
-
-  async function startCameraFlow() {
-    setStatus('Checking camera permission...', null);
-    setFaceFlag('starting...');
-
-    if (navigator.permissions && navigator.permissions.query) {
-      try {
-        const perm = await navigator.permissions.query({ name: 'camera' });
-        if (perm.state === 'denied') {
-          setFaceFlag('blocked', 'bad');
-          setStatus('Camera blocked in Chrome settings.', 'bad', 'Retry', startCameraFlow);
-          renderSettings();
-          return;
-        }
-        if (perm.state === 'prompt') {
-          awaitingCameraPermission = true;
-          setFaceFlag('grant access', 'bad');
-          setStatus('Allow camera access in the opened tab.', null);
-          chrome.tabs.create({ url: chrome.runtime.getURL('permissions.html') }).catch(() => {});
-          return;
-        }
-      } catch (_) {}
-    }
-
-    try {
-      camStream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 320, height: 240 },
-        audio: false
-      });
-      video.srcObject = camStream;
-      await video.play().catch(() => {});
-      camReady = true;
-      renderSettings();
-      try {
-        await loadModels();
-        setStatus('Head tracking active.', 'ok');
-      } catch (modelErr) {
-        stopCamera();
-        setStatus(`Model load failed (${formatError(modelErr, 'unknown')}).`, 'bad', 'Retry', startCameraFlow);
-      }
-    } catch (camErr) {
-      const errName = camErr && camErr.name ? camErr.name : '';
-      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-        awaitingCameraPermission = true;
-        setStatus('Camera permission required.', 'bad', 'Allow', () => {
-          chrome.tabs.create({ url: chrome.runtime.getURL('permissions.html') }).catch(() => {});
-        });
-        chrome.tabs.create({ url: chrome.runtime.getURL('permissions.html') }).catch(() => {});
-      } else {
-        setStatus(`Camera failed (${formatError(camErr, 'unavailable')}).`, 'bad', 'Retry', startCameraFlow);
-      }
-      renderSettings();
-    }
-  }
-
-  function avgPoint(points) {
-    let x = 0;
-    let y = 0;
-    points.forEach((p) => {
-      x += p.x;
-      y += p.y;
-    });
-    return { x: x / points.length, y: y / points.length };
-  }
-
-  async function detectLoop() {
-    if (settings.mode === 'track' && camReady && modelsReady && video.readyState >= 2 && video.videoWidth > 0) {
-      try {
-        const det = await faceapi
-          .detectSingleFace(
-            video,
-            new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.35 })
-          )
-          .withFaceLandmarks(true);
-
-        if (det) {
-          setFaceFlag('locked', 'ok');
-          const lm = det.landmarks;
-          const leftEye = avgPoint(lm.getLeftEye());
-          const rightEye = avgPoint(lm.getRightEye());
-          const nose = avgPoint(lm.getNose());
-
-          const eyeMid = { x: (leftEye.x + rightEye.x) / 2, y: (leftEye.y + rightEye.y) / 2 };
-          const eyeDx = rightEye.x - leftEye.x;
-          const eyeDy = rightEye.y - leftEye.y;
-          const eyeDist = Math.hypot(eyeDx, eyeDy) || 1;
-          const noseDx = nose.x - eyeMid.x;
-          const noseDy = nose.y - eyeMid.y;
-
-          lastRawYaw = (noseDx * eyeDx + noseDy * eyeDy) / (eyeDist * eyeDist);
-          const perpDx = -eyeDy;
-          const perpDy = eyeDx;
-          lastRawPitch = (noseDx * perpDx + noseDy * perpDy) / (eyeDist * eyeDist);
-
-          const filtered = MathLib.applyHeadTrackingFilter(
-            lastRawYaw,
-            lastRawPitch,
-            { yaw: baselineYaw, pitch: baselinePitch },
-            filteredHead,
-            {
-              deadZone: settings.headDeadZone,
-              smoothing: settings.headSmoothing,
-              sensitivity: settings.sensitivity,
-              invertX: settings.invertX,
-              invertY: settings.invertY
-            }
-          );
-          filteredHead = { yaw: filtered.yaw, pitch: filtered.pitch };
-          patchSettings(
-            { target: { x: filtered.x, y: filtered.y, z: filtered.z } },
-            { immediate: false, clearPreset: false }
-          );
-        } else {
-          setFaceFlag('no face', 'bad');
-        }
-      } catch (_) {}
-    }
-    requestAnimationFrame(detectLoop);
-  }
-  detectLoop();
-
   // ---------- RADAR RENDER LOOP ----------
   function renderLoop() {
     const now = performance.now();
@@ -814,13 +790,12 @@
     lastRenderMs = now;
     clockT += dt;
 
-    const remoteDrivenOrbit =
-      settings.mode === 'orbit' &&
-      ((activeSource && activeSource.type === 'tabCapture') || testSoundActive) &&
+    const remoteDriven =
+      ((activeSource && activeSource.type === 'tabCapture') || testSoundActive || headTrackingActive) &&
       remoteTelemetry &&
       remoteTelemetry.position;
 
-    if (remoteDrivenOrbit) {
+    if (remoteDriven) {
       smX = remoteTelemetry.position.x;
       smY = remoteTelemetry.position.y;
       smZ = remoteTelemetry.position.z;
@@ -893,6 +868,7 @@
         currentActiveTab = res.activeTab || null;
         activeSource = res.activeSource || null;
         testSoundActive = Boolean(res.testSoundActive);
+        headTrackingActive = Boolean(res.headTrackingActive);
 
         const initialTab =
           settings.mode === 'track' ? 'head' : settings.mode === 'manual' ? 'drag' : 'orbit';

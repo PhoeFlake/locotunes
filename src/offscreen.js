@@ -2,7 +2,11 @@
   'use strict';
 
   const MathLib = globalThis.LocoSpatialMath;
+  const headVideo = document.getElementById('headVideo');
+  const previewCanvas = document.getElementById('previewCanvas');
+  const previewCtx = previewCanvas ? previewCanvas.getContext('2d') : null;
 
+  // Audio state
   let captureStream = null;
   let testNoiseNode = null;
   let testSoundActive = false;
@@ -23,6 +27,23 @@
   let fftData = null;
   let timeData = null;
 
+  // Head tracking state (runs persistently in offscreen even when popup closes)
+  let camStream = null;
+  let camReady = false;
+  let modelsReady = false;
+  let faceLocked = false;
+  let rawYaw = 0;
+  let rawPitch = 0;
+  let baselineYaw = 0;
+  let baselinePitch = 0;
+  let filteredHead = { yaw: 0, pitch: 0 };
+  let headLoopTimer = null;
+  let detectBusy = false;
+  let previewEnabled = false;
+  let lastPreviewMs = 0;
+  let latestPreviewUrl = null;
+
+  // Shared loop & telemetry state
   let loopInterval = null;
   let telemetryEnabled = false;
   let lastTickMs = 0;
@@ -38,6 +59,12 @@
     sens: 3,
     speed: 1,
     direction: 1,
+    sensitivity: 3,
+    headSmoothing: 0.25,
+    headDeadZone: 0.025,
+    invertX: false,
+    invertY: false,
+    calibration: null,
     space: 0.6,
     depth: 0.8,
     brightness: 0.6,
@@ -56,7 +83,6 @@
       let sumSq = 0;
       for (let i = 0; i < length; i++) {
         const t = i / length;
-        // Early-to-late exponential decay (~1.2s) with mild high-frequency air damping
         const env = Math.pow(1 - t, 2.8) * Math.exp(-3.4 * t);
         const white = Math.random() * 2 - 1;
         lp = lp * 0.68 + white * 0.32;
@@ -65,8 +91,7 @@
         sumSq += sample * sample;
       }
       const rms = Math.sqrt(sumSq / length) || 1;
-      const targetRms = 0.16;
-      const scale = targetRms / rms;
+      const scale = 0.16 / rms;
       for (let i = 0; i < length; i++) {
         channelData[i] *= scale;
       }
@@ -130,7 +155,6 @@
 
     panner = audioCtx.createPanner();
     panner.panningModel = 'HRTF';
-    // Keep distance attenuation off so Movement Scale changes spatial cues, not volume
     panner.distanceModel = 'linear';
     panner.refDistance = 1;
     panner.maxDistance = 10000;
@@ -169,21 +193,18 @@
 
     inputMix.connect(analyser);
 
-    // Wet spatial path
     analyser.connect(frontBackLpf);
     frontBackLpf.connect(elevPeaking);
     elevPeaking.connect(panner);
     panner.connect(wetDirectGain);
     wetDirectGain.connect(wetMasterGain);
 
-    // Reverb send path
     panner.connect(reverbSendGain);
     reverbSendGain.connect(convolver);
     convolver.connect(wetMasterGain);
 
     wetMasterGain.connect(outputVolumeGain);
 
-    // Dry bypass path
     analyser.connect(dryGain);
     dryGain.connect(outputVolumeGain);
 
@@ -254,11 +275,7 @@
     }
   }
 
-  function teardownAll() {
-    if (loopInterval) {
-      clearInterval(loopInterval);
-      loopInterval = null;
-    }
+  function teardownAudioOnly() {
     stopTestNoiseOnly();
     stopCaptureStreamOnly();
 
@@ -279,6 +296,11 @@
     outputVolumeGain = null;
     fftData = null;
     timeData = null;
+
+    if (!camReady && loopInterval) {
+      clearInterval(loopInterval);
+      loopInterval = null;
+    }
   }
 
   function computeAudioLevel() {
@@ -293,13 +315,187 @@
     return Math.min(1, rms * 3.2);
   }
 
+  // ---------- HEAD TRACKING (OFFSCREEN) ----------
+  function avgPoint(points) {
+    let x = 0;
+    let y = 0;
+    points.forEach((p) => {
+      x += p.x;
+      y += p.y;
+    });
+    return { x: x / points.length, y: y / points.length };
+  }
+
+  async function loadFaceModels() {
+    if (modelsReady) return;
+    if (faceapi.tf && typeof faceapi.tf.setBackend === 'function') {
+      try {
+        await faceapi.tf.setBackend('webgl');
+      } catch (_) {
+        await faceapi.tf.setBackend('cpu');
+      }
+      await faceapi.tf.ready();
+    }
+    const modelPath = new URL(chrome.runtime.getURL('models')).pathname;
+    await faceapi.nets.tinyFaceDetector.loadFromUri(modelPath);
+    await faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelPath);
+    modelsReady = true;
+  }
+
+  function stopHeadTracking() {
+    if (headLoopTimer) {
+      clearInterval(headLoopTimer);
+      headLoopTimer = null;
+    }
+    detectBusy = false;
+    if (camStream) {
+      camStream.getTracks().forEach((tr) => {
+        try { tr.stop(); } catch (_) {}
+      });
+      camStream = null;
+    }
+    if (headVideo) {
+      headVideo.srcObject = null;
+    }
+    camReady = false;
+    faceLocked = false;
+    filteredHead = { yaw: 0, pitch: 0 };
+    latestPreviewUrl = null;
+
+    if (!captureStream && !testSoundActive && loopInterval) {
+      clearInterval(loopInterval);
+      loopInterval = null;
+    }
+  }
+
+  function startHeadDetectionLoop() {
+    if (headLoopTimer) clearInterval(headLoopTimer);
+    headLoopTimer = setInterval(async () => {
+      if (!camReady || !modelsReady || detectBusy) return;
+      if (!headVideo || headVideo.readyState < 2 || headVideo.videoWidth <= 0) return;
+
+      detectBusy = true;
+      try {
+        const det = await faceapi
+          .detectSingleFace(
+            headVideo,
+            new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.35 })
+          )
+          .withFaceLandmarks(true);
+
+        if (det) {
+          faceLocked = true;
+          const lm = det.landmarks;
+          const leftEye = avgPoint(lm.getLeftEye());
+          const rightEye = avgPoint(lm.getRightEye());
+          const nose = avgPoint(lm.getNose());
+
+          const eyeMid = { x: (leftEye.x + rightEye.x) / 2, y: (leftEye.y + rightEye.y) / 2 };
+          const eyeDx = rightEye.x - leftEye.x;
+          const eyeDy = rightEye.y - leftEye.y;
+          const eyeDist = Math.hypot(eyeDx, eyeDy) || 1;
+          const noseDx = nose.x - eyeMid.x;
+          const noseDy = nose.y - eyeMid.y;
+
+          rawYaw = (noseDx * eyeDx + noseDy * eyeDy) / (eyeDist * eyeDist);
+          const perpDx = -eyeDy;
+          const perpDy = eyeDx;
+          rawPitch = (noseDx * perpDx + noseDy * perpDy) / (eyeDist * eyeDist);
+
+          if (config.mode === 'track' && MathLib) {
+            const filtered = MathLib.applyHeadTrackingFilter(
+              rawYaw,
+              rawPitch,
+              { yaw: baselineYaw, pitch: baselinePitch },
+              filteredHead,
+              {
+                calibration: config.calibration,
+                deadZone: config.headDeadZone,
+                smoothing: config.headSmoothing,
+                sensitivity: config.sensitivity,
+                invertX: config.invertX,
+                invertY: config.invertY
+              }
+            );
+            filteredHead = { yaw: filtered.yaw, pitch: filtered.pitch };
+            config.target = { x: filtered.x, y: filtered.y, z: filtered.z };
+          }
+        } else {
+          faceLocked = false;
+        }
+      } catch (_) {
+      } finally {
+        detectBusy = false;
+      }
+    }, 50);
+  }
+
+  async function startHeadTracking(incomingConfig, shouldStreamTelemetry, shouldPreview) {
+    if (incomingConfig) {
+      config = { ...config, ...incomingConfig };
+    }
+    if (typeof shouldStreamTelemetry === 'boolean') telemetryEnabled = shouldStreamTelemetry;
+    if (typeof shouldPreview === 'boolean') previewEnabled = shouldPreview;
+
+    if (config.calibration && Number.isFinite(config.calibration.centerYaw)) {
+      baselineYaw = config.calibration.centerYaw;
+      baselinePitch = config.calibration.centerPitch;
+    }
+
+    if (!camReady) {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 320, height: 240 },
+        audio: false
+      });
+      headVideo.srcObject = camStream;
+      await headVideo.play().catch(() => {});
+      camReady = true;
+
+      try {
+        await loadFaceModels();
+      } catch (err) {
+        stopHeadTracking();
+        throw err;
+      }
+    }
+
+    startHeadDetectionLoop();
+    startLoop();
+  }
+
+  function recenterHead() {
+    baselineYaw = rawYaw;
+    baselinePitch = rawPitch;
+    filteredHead = { yaw: 0, pitch: 0 };
+  }
+
+  function maybeCapturePreview(now) {
+    if (!telemetryEnabled || !previewEnabled || !camReady || !previewCtx) {
+      latestPreviewUrl = null;
+      return;
+    }
+    if (!headVideo || headVideo.readyState < 2 || headVideo.videoWidth <= 0) return;
+    if (now - lastPreviewMs < 120) return;
+    lastPreviewMs = now;
+    try {
+      previewCtx.save();
+      previewCtx.translate(previewCanvas.width, 0);
+      previewCtx.scale(-1, 1);
+      previewCtx.drawImage(headVideo, 0, 0, previewCanvas.width, previewCanvas.height);
+      previewCtx.restore();
+      latestPreviewUrl = previewCanvas.toDataURL('image/jpeg', 0.55);
+    } catch (_) {
+      latestPreviewUrl = null;
+    }
+  }
+
   function startLoop() {
-    if (loopInterval) clearInterval(loopInterval);
+    if (loopInterval) return;
     lastTickMs = performance.now();
     lastTelemetryMs = 0;
 
     loopInterval = setInterval(() => {
-      if (!audioCtx || !panner) return;
+      if (!audioCtx && !camReady) return;
       const now = performance.now();
       const dt = Math.max(0.001, Math.min((now - lastTickMs) / 1000, 0.25));
       lastTickMs = now;
@@ -319,7 +515,7 @@
 
       currentPos = MathLib ? MathLib.smoothPosition(currentPos, target, dt) : target;
 
-      if (config.enabled) {
+      if (audioCtx && panner && config.enabled) {
         applySpatialState(currentPos);
       }
 
@@ -330,6 +526,7 @@
           analyser.getByteFrequencyData(fftData);
           fft = Array.from(fftData);
         }
+        maybeCapturePreview(now);
         chrome.runtime
           .sendMessage({
             type: 'OFFSCREEN_TELEMETRY',
@@ -337,7 +534,14 @@
               position: currentPos,
               fft,
               level: computeAudioLevel(),
-              testSoundActive
+              testSoundActive,
+              headState: {
+                camReady,
+                faceLocked,
+                rawYaw,
+                rawPitch,
+                previewDataUrl: latestPreviewUrl
+              }
             }
           })
           .catch(() => {});
@@ -379,10 +583,7 @@
     const audioTrack = captureStream.getAudioTracks()[0];
     if (audioTrack) {
       audioTrack.onended = () => {
-        stopCaptureStreamOnly();
-        if (!testSoundActive) {
-          teardownAll();
-        }
+        teardownAudioOnly();
         chrome.runtime.sendMessage({ type: 'OFFSCREEN_CAPTURE_ENDED' }).catch(() => {});
       };
     }
@@ -420,12 +621,19 @@
   }
 
   function applyConfigUpdate(partial) {
-    if (partial) {
-      config = {
-        ...config,
-        ...partial,
-        target: partial.target ? { ...config.target, ...partial.target } : config.target
-      };
+    if (!partial) return;
+    config = {
+      ...config,
+      ...partial,
+      target: partial.target ? { ...config.target, ...partial.target } : config.target
+    };
+    if (partial.mode && partial.mode !== 'track' && camReady) {
+      stopHeadTracking();
+    }
+    if (partial.calibration && Number.isFinite(partial.calibration.centerYaw)) {
+      baselineYaw = partial.calibration.centerYaw;
+      baselinePitch = partial.calibration.centerPitch;
+      filteredHead = { yaw: 0, pitch: 0 };
     }
     applyGains();
     if (config.enabled) {
@@ -440,7 +648,7 @@
       startCapture(msg.streamId, msg.config, msg.telemetryEnabled)
         .then(() => sendResponse({ ok: true }))
         .catch((err) => {
-          teardownAll();
+          teardownAudioOnly();
           sendResponse({ ok: false, error: err && err.message ? err.message : 'Tab capture failed.' });
         });
       return true;
@@ -448,7 +656,7 @@
 
     if (msg.type === 'OFFSCREEN_STOP_CAPTURE') {
       stopCaptureStreamOnly();
-      if (!testSoundActive) teardownAll();
+      if (!testSoundActive) teardownAudioOnly();
       sendResponse({ ok: true });
       return false;
     }
@@ -458,6 +666,7 @@
         .then(() => sendResponse({ ok: true }))
         .catch((err) => {
           stopTestNoiseOnly();
+          if (!captureStream) teardownAudioOnly();
           sendResponse({ ok: false, error: err && err.message ? err.message : 'Test sound failed.' });
         });
       return true;
@@ -465,7 +674,41 @@
 
     if (msg.type === 'OFFSCREEN_STOP_TEST_SOUND') {
       stopTestNoiseOnly();
-      if (!captureStream) teardownAll();
+      if (!captureStream) teardownAudioOnly();
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (msg.type === 'OFFSCREEN_START_HEAD_TRACKING') {
+      startHeadTracking(msg.config, msg.telemetryEnabled, msg.previewEnabled)
+        .then(() => sendResponse({ ok: true, camReady }))
+        .catch((err) => {
+          const name = err && err.name ? err.name : '';
+          const message = err && err.message ? err.message : String(err);
+          sendResponse({
+            ok: false,
+            errorName: name,
+            error: name ? `${name}: ${message}` : message
+          });
+        });
+      return true;
+    }
+
+    if (msg.type === 'OFFSCREEN_STOP_HEAD_TRACKING') {
+      stopHeadTracking();
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (msg.type === 'OFFSCREEN_RECENTER_HEAD') {
+      recenterHead();
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (msg.type === 'OFFSCREEN_SET_PREVIEW') {
+      previewEnabled = Boolean(msg.enabled);
+      if (!previewEnabled) latestPreviewUrl = null;
       sendResponse({ ok: true });
       return false;
     }
@@ -478,6 +721,10 @@
 
     if (msg.type === 'OFFSCREEN_SET_TELEMETRY') {
       telemetryEnabled = Boolean(msg.enabled);
+      if (!telemetryEnabled) {
+        previewEnabled = false;
+        latestPreviewUrl = null;
+      }
       sendResponse({ ok: true });
       return false;
     }

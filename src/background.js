@@ -12,6 +12,7 @@ const DEFAULT_SETTINGS = {
   headDeadZone: 0.025,
   invertX: false,
   invertY: false,
+  calibration: null,
   dragHeight: 0,
   space: 0.6,
   depth: 0.8,
@@ -22,7 +23,7 @@ const DEFAULT_SETTINGS = {
 
 let hydrated = false;
 let hydratePromise = null;
-let sidePanelPort = null;
+let popupPort = null;
 let saveSettingsTimer = null;
 
 let state = {
@@ -30,30 +31,10 @@ let state = {
   userPresets: [],
   headphonesHintDismissed: false,
   activeSource: null,
-  testSoundActive: false
+  testSoundActive: false,
+  headTrackingActive: false,
+  pendingCameraStart: false
 };
-
-try {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
-} catch (_) {}
-
-chrome.runtime.onInstalled.addListener(() => {
-  try {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
-  } catch (_) {}
-});
-
-chrome.runtime.onStartup.addListener(() => {
-  try {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
-  } catch (_) {}
-});
-
-chrome.action.onClicked.addListener((tab) => {
-  if (tab && tab.windowId !== undefined) {
-    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
-  }
-});
 
 function mergeSettings(base, diff) {
   if (!diff || typeof diff !== 'object') return base;
@@ -143,12 +124,12 @@ function updateBadge() {
   }
 }
 
-function notifySidePanel(message) {
-  if (!sidePanelPort) return;
+function notifyPopup(message) {
+  if (!popupPort) return;
   try {
-    sidePanelPort.postMessage(message);
+    popupPort.postMessage(message);
   } catch (_) {
-    sidePanelPort = null;
+    popupPort = null;
   }
 }
 
@@ -185,34 +166,32 @@ function formatTabInfo(tab) {
   };
 }
 
-async function ensureOffscreenDocument() {
+async function hasOffscreenDocument() {
   try {
     const contexts = await chrome.runtime.getContexts({
       contextTypes: ['OFFSCREEN_DOCUMENT']
     });
-    if (contexts && contexts.length > 0) return;
+    return Boolean(contexts && contexts.length > 0);
   } catch (_) {
     try {
-      if (await chrome.offscreen.hasDocument()) return;
-    } catch (__) {}
+      return await chrome.offscreen.hasDocument();
+    } catch (__) {
+      return false;
+    }
   }
+}
 
+async function ensureOffscreenDocument() {
+  if (await hasOffscreenDocument()) return;
   await chrome.offscreen.createDocument({
     url: 'offscreen.html',
     reasons: ['USER_MEDIA', 'AUDIO_PLAYBACK'],
-    justification: 'Capture and spatialize browser tab audio using Web Audio HRTF PannerNode.'
+    justification: 'Capture tab audio and run local Web Audio HRTF + webcam head tracking.'
   });
 }
 
 async function stopOffscreenCapture() {
-  try {
-    const contexts = await chrome.runtime.getContexts({
-      contextTypes: ['OFFSCREEN_DOCUMENT']
-    });
-    if (contexts && contexts.length > 0) {
-      await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP_CAPTURE' }).catch(() => {});
-    }
-  } catch (_) {
+  if (await hasOffscreenDocument()) {
     await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP_CAPTURE' }).catch(() => {});
   }
 }
@@ -220,9 +199,11 @@ async function stopOffscreenCapture() {
 async function stopTestSound() {
   if (!state.testSoundActive) return;
   state.testSoundActive = false;
-  await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP_TEST_SOUND' }).catch(() => {});
+  if (await hasOffscreenDocument()) {
+    await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP_TEST_SOUND' }).catch(() => {});
+  }
   updateBadge();
-  notifySidePanel({ type: 'TEST_SOUND_CHANGED', active: false });
+  notifyPopup({ type: 'TEST_SOUND_CHANGED', active: false });
 }
 
 async function stopActiveSource() {
@@ -231,7 +212,7 @@ async function stopActiveSource() {
   state.activeSource = null;
   persistRuntimeState();
   updateBadge();
-  notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
+  notifyPopup({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
 }
 
 async function toggleTestSound() {
@@ -244,14 +225,14 @@ async function toggleTestSound() {
     await stopOffscreenCapture();
     state.activeSource = null;
     persistRuntimeState();
-    notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
+    notifyPopup({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
   }
 
   await ensureOffscreenDocument();
   const res = await chrome.runtime.sendMessage({
     type: 'OFFSCREEN_START_TEST_SOUND',
     config: state.settings,
-    telemetryEnabled: Boolean(sidePanelPort)
+    telemetryEnabled: Boolean(popupPort)
   });
 
   if (!res || !res.ok) {
@@ -260,18 +241,55 @@ async function toggleTestSound() {
 
   state.testSoundActive = true;
   updateBadge();
-  notifySidePanel({ type: 'TEST_SOUND_CHANGED', active: true });
+  notifyPopup({ type: 'TEST_SOUND_CHANGED', active: true });
   return { ok: true, active: true };
+}
+
+async function startHeadTracking({ previewEnabled = false } = {}) {
+  await ensureOffscreenDocument();
+  const res = await chrome.runtime.sendMessage({
+    type: 'OFFSCREEN_START_HEAD_TRACKING',
+    config: state.settings,
+    telemetryEnabled: Boolean(popupPort),
+    previewEnabled: Boolean(popupPort && previewEnabled)
+  });
+
+  if (!res || !res.ok) {
+    const errName = (res && res.errorName) || '';
+    const errMsg = (res && res.error) || 'Failed to start head tracking.';
+    const needsPermission = /NotAllowedError|PermissionDeniedError|Permission dismissed/i.test(
+      `${errName} ${errMsg}`
+    );
+    if (needsPermission) {
+      state.pendingCameraStart = true;
+    }
+    return { ok: false, needsPermission, error: errMsg };
+  }
+
+  state.headTrackingActive = true;
+  state.pendingCameraStart = false;
+  notifyPopup({ type: 'HEAD_TRACKING_CHANGED', active: true });
+  return { ok: true, active: true };
+}
+
+async function stopHeadTracking() {
+  state.headTrackingActive = false;
+  state.pendingCameraStart = false;
+  if (await hasOffscreenDocument()) {
+    await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP_HEAD_TRACKING' }).catch(() => {});
+  }
+  notifyPopup({ type: 'HEAD_TRACKING_CHANGED', active: false });
+  return { ok: true, active: false };
 }
 
 async function setRemoteTelemetry(enabled) {
   await ensureHydrated();
-  if (!state.activeSource && !state.testSoundActive) return;
+  if (!(await hasOffscreenDocument())) return;
   chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_TELEMETRY', enabled }).catch(() => {});
 }
 
 async function forwardConfigDiff(diff) {
-  if (!state.activeSource && !state.testSoundActive) return;
+  if (!(await hasOffscreenDocument())) return;
   chrome.runtime
     .sendMessage({
       type: 'OFFSCREEN_UPDATE_CONFIG_DIFF',
@@ -284,9 +302,14 @@ async function applySettingsDiff(diff, { broadcast = false } = {}) {
   state.settings = mergeSettings(state.settings, diff);
   scheduleSaveSettings();
   updateBadge();
+
+  if (diff && diff.mode && diff.mode !== 'track' && state.headTrackingActive) {
+    await stopHeadTracking();
+  }
+
   await forwardConfigDiff(diff);
   if (broadcast) {
-    notifySidePanel({ type: 'SETTINGS_UPDATED', settings: state.settings });
+    notifyPopup({ type: 'SETTINGS_UPDATED', settings: state.settings });
   }
 }
 
@@ -308,12 +331,6 @@ async function spatializeActiveTab() {
     streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);
-    if (/invoked|permission|activeTab/i.test(msg)) {
-      return {
-        ok: false,
-        error: 'Click the LocoTunes toolbar icon once on this tab, then retry.'
-      };
-    }
     return { ok: false, error: `Tab capture unavailable: ${msg}` };
   }
 
@@ -323,7 +340,7 @@ async function spatializeActiveTab() {
     type: 'OFFSCREEN_START_CAPTURE',
     streamId,
     config: state.settings,
-    telemetryEnabled: Boolean(sidePanelPort)
+    telemetryEnabled: Boolean(popupPort)
   });
 
   if (!res || !res.ok) {
@@ -339,8 +356,8 @@ async function spatializeActiveTab() {
   };
   persistRuntimeState();
   updateBadge();
-  notifySidePanel({ type: 'TEST_SOUND_CHANGED', active: false });
-  notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: state.activeSource });
+  notifyPopup({ type: 'TEST_SOUND_CHANGED', active: false });
+  notifyPopup({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: state.activeSource });
   return { ok: true, activeSource: state.activeSource };
 }
 
@@ -352,12 +369,12 @@ chrome.commands.onCommand.addListener(async (command) => {
 });
 
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'locotunes-sidepanel') return;
-  sidePanelPort = port;
+  if (port.name !== 'locotunes-popup') return;
+  popupPort = port;
   setRemoteTelemetry(true);
   port.onDisconnect.addListener(() => {
-    if (sidePanelPort === port) {
-      sidePanelPort = null;
+    if (popupPort === port) {
+      popupPort = null;
       setRemoteTelemetry(false);
     }
   });
@@ -365,7 +382,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
 chrome.tabs.onActivated.addListener(async () => {
   const tab = await getCurrentBrowserTab();
-  notifySidePanel({ type: 'ACTIVE_TAB_CHANGED', activeTab: formatTabInfo(tab) });
+  notifyPopup({ type: 'ACTIVE_TAB_CHANGED', activeTab: formatTabInfo(tab) });
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, _changeInfo, tab) => {
@@ -373,7 +390,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, _changeInfo, tab) => {
   if (tab && tab.active) {
     const cur = await getCurrentBrowserTab();
     if (cur && cur.id === tabId) {
-      notifySidePanel({ type: 'ACTIVE_TAB_CHANGED', activeTab: formatTabInfo(tab) });
+      notifyPopup({ type: 'ACTIVE_TAB_CHANGED', activeTab: formatTabInfo(tab) });
     }
   }
 });
@@ -385,7 +402,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
     state.activeSource = null;
     persistRuntimeState();
     updateBadge();
-    notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
+    notifyPopup({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
   }
 });
 
@@ -393,8 +410,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || !msg.type) return false;
 
   if (msg.type === 'OFFSCREEN_TELEMETRY') {
-    if ((state.activeSource && state.activeSource.type === 'tabCapture') || state.testSoundActive) {
-      notifySidePanel({ type: 'REMOTE_TELEMETRY', source: 'offscreen', payload: msg.payload });
+    if (
+      (state.activeSource && state.activeSource.type === 'tabCapture') ||
+      state.testSoundActive ||
+      state.headTrackingActive
+    ) {
+      notifyPopup({ type: 'REMOTE_TELEMETRY', source: 'offscreen', payload: msg.payload });
     }
     return false;
   }
@@ -405,14 +426,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         state.activeSource = null;
         persistRuntimeState();
         updateBadge();
-        notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
+        notifyPopup({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
       }
     });
     return false;
   }
 
   if (msg.type === 'CAMERA_PERMISSION_GRANTED') {
-    notifySidePanel({ type: 'CAMERA_PERMISSION_GRANTED' });
+    ensureHydrated().then(async () => {
+      if (state.pendingCameraStart) {
+        state.pendingCameraStart = false;
+        setTimeout(async () => {
+          await applySettingsDiff({ mode: 'track' }, { broadcast: true });
+          await startHeadTracking({ previewEnabled: Boolean(popupPort) });
+        }, 250);
+      }
+      notifyPopup({ type: 'CAMERA_PERMISSION_GRANTED' });
+    });
     return false;
   }
 
@@ -428,6 +458,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         headphonesHintDismissed: state.headphonesHintDismissed,
         activeSource: state.activeSource,
         testSoundActive: state.testSoundActive,
+        headTrackingActive: state.headTrackingActive,
         activeTab: formatTabInfo(activeTab)
       };
     }
@@ -443,6 +474,41 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
     if (msg.type === 'TOGGLE_TEST_SOUND') {
       return await toggleTestSound();
+    }
+
+    if (msg.type === 'START_HEAD_TRACKING') {
+      return await startHeadTracking({ previewEnabled: Boolean(msg.previewEnabled) });
+    }
+
+    if (msg.type === 'STOP_HEAD_TRACKING') {
+      return await stopHeadTracking();
+    }
+
+    if (msg.type === 'RECENTER_HEAD') {
+      if (await hasOffscreenDocument()) {
+        await chrome.runtime.sendMessage({ type: 'OFFSCREEN_RECENTER_HEAD' }).catch(() => {});
+      }
+      return { ok: true };
+    }
+
+    if (msg.type === 'SET_PREVIEW_ENABLED') {
+      if (await hasOffscreenDocument()) {
+        await chrome.runtime
+          .sendMessage({ type: 'OFFSCREEN_SET_PREVIEW', enabled: Boolean(msg.enabled) })
+          .catch(() => {});
+      }
+      return { ok: true };
+    }
+
+    if (msg.type === 'OPEN_CAMERA_PERMISSION') {
+      state.pendingCameraStart = true;
+      await chrome.tabs.create({ url: chrome.runtime.getURL('permissions.html') });
+      return { ok: true };
+    }
+
+    if (msg.type === 'OPEN_SHORTCUTS_PAGE') {
+      await chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+      return { ok: true };
     }
 
     if (msg.type === 'UPDATE_CONFIG_DIFF' || msg.type === 'UPDATE_SPATIAL_CONFIG') {
