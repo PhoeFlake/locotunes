@@ -33,11 +33,11 @@
   };
 
   const CALIBRATION_STEPS = [
-    { key: 'center', title: 'Step 1/5 — Center', hint: 'Look straight at your screen, then click Capture.' },
-    { key: 'left', title: 'Step 2/5 — Left', hint: 'Turn your head comfortably left, then click Capture.' },
-    { key: 'right', title: 'Step 3/5 — Right', hint: 'Turn your head comfortably right, then click Capture.' },
-    { key: 'up', title: 'Step 4/5 — Up', hint: 'Tilt your head comfortably up, then click Capture.' },
-    { key: 'down', title: 'Step 5/5 — Down', hint: 'Tilt your head comfortably down, then click Capture.' }
+    { key: 'center', title: 'Step 1/5 — Center', hint: 'Look straight (or drag sonar), then Capture.' },
+    { key: 'left', title: 'Step 2/5 — Left', hint: 'Turn left (or drag sonar), then Capture.' },
+    { key: 'right', title: 'Step 3/5 — Right', hint: 'Turn right (or drag sonar), then Capture.' },
+    { key: 'up', title: 'Step 4/5 — Up', hint: 'Tilt up (or drag sonar), then Capture.' },
+    { key: 'down', title: 'Step 5/5 — Down', hint: 'Tilt down (or drag sonar), then Capture.' }
   ];
 
   const TAB_ORDER = ['orbit', 'head', 'drag', 'sound'];
@@ -92,6 +92,11 @@
   let calibrationStepIdx = -1;
   let calibrationSamples = {};
   let recentHeadFrames = [];
+  let calibrationDragPose = null;
+
+  function isCalibrating() {
+    return calibrationStepIdx >= 0 && calibrationStepIdx < CALIBRATION_STEPS.length && headTrackingActive;
+  }
 
   // Local radar state
   let clockT = 0;
@@ -477,7 +482,9 @@
     if (!headTrackingActive) return;
     calibrationStepIdx = 0;
     calibrationSamples = {};
+    calibrationDragPose = null;
     clearError();
+    renderStatus();
     renderCalibrationCard();
   }
 
@@ -485,27 +492,37 @@
     if (calibrationStepIdx === -1) return;
     calibrationStepIdx = -1;
     calibrationSamples = {};
+    calibrationDragPose = null;
     renderCalibrationCard();
   }
 
   function captureCalibrationStep() {
-    if (calibrationStepIdx < 0 || !headTrackingActive) return;
+    if (!isCalibrating()) return;
     const hs = remoteTelemetry && remoteTelemetry.headState;
-    if ((!hs || !hs.faceLocked) && recentHeadFrames.length === 0) {
-      setError('Center face in camera first');
+
+    let sample = null;
+    if (calibrationDragPose) {
+      sample = { yaw: calibrationDragPose.yaw, pitch: calibrationDragPose.pitch };
+    } else if (recentHeadFrames.length > 0) {
+      sample = {
+        yaw: recentHeadFrames.reduce((acc, f) => acc + f.yaw, 0) / recentHeadFrames.length,
+        pitch: recentHeadFrames.reduce((acc, f) => acc + f.pitch, 0) / recentHeadFrames.length
+      };
+    } else if (hs && hs.faceLocked && Number.isFinite(hs.rawYaw) && Number.isFinite(hs.rawPitch)) {
+      sample = { yaw: hs.rawYaw, pitch: hs.rawPitch };
+    }
+
+    if (!sample) {
+      setError('Center face or drag sonar first');
       return;
     }
 
     clearError();
-    let avgYaw = hs && Number.isFinite(hs.rawYaw) ? hs.rawYaw : 0;
-    let avgPitch = hs && Number.isFinite(hs.rawPitch) ? hs.rawPitch : 0;
-    if (recentHeadFrames.length > 0) {
-      avgYaw = recentHeadFrames.reduce((acc, f) => acc + f.yaw, 0) / recentHeadFrames.length;
-      avgPitch = recentHeadFrames.reduce((acc, f) => acc + f.pitch, 0) / recentHeadFrames.length;
-    }
+    renderStatus();
 
     const step = CALIBRATION_STEPS[calibrationStepIdx];
-    calibrationSamples[step.key] = { yaw: avgYaw, pitch: avgPitch };
+    calibrationSamples[step.key] = sample;
+    calibrationDragPose = null;
     recentHeadFrames = [];
 
     if (calibrationStepIdx < CALIBRATION_STEPS.length - 1) {
@@ -930,6 +947,27 @@
   window.addEventListener('blur', endCompare);
 
   // ---------- SONAR DRAG ----------
+  function handleCalibrationDrag(clientX, clientY) {
+    const rect = sonarWrap.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const r = rect.width / 2 || 1;
+
+    const nx = Math.max(-1, Math.min(1, (clientX - cx) / r));
+    const ny = Math.max(-1, Math.min(1, -(clientY - cy) / r));
+
+    calibrationDragPose = {
+      yaw: nx * 0.22,
+      pitch: ny * 0.16,
+      x: nx * 4,
+      y: ny * 3,
+      z: -ny * 4
+    };
+    clearError();
+    renderStatus();
+    calInstruction.textContent = 'Adjusted by drag — click Capture (or drag again).';
+  }
+
   function handleManualPoint(clientX, clientY) {
     const rect = sonarWrap.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
@@ -949,14 +987,23 @@
 
   let dragging = false;
   sonarWrap.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    if (isCalibrating()) {
+      handleCalibrationDrag(e.clientX, e.clientY);
+      return;
+    }
     if (settings.mode !== 'manual') {
       selectTab('drag');
     }
-    dragging = true;
     handleManualPoint(e.clientX, e.clientY);
   });
   window.addEventListener('pointermove', (e) => {
-    if (dragging && settings.mode === 'manual') handleManualPoint(e.clientX, e.clientY);
+    if (!dragging) return;
+    if (isCalibrating()) {
+      handleCalibrationDrag(e.clientX, e.clientY);
+    } else if (settings.mode === 'manual') {
+      handleManualPoint(e.clientX, e.clientY);
+    }
   });
   window.addEventListener('pointerup', () => {
     dragging = false;
@@ -974,7 +1021,11 @@
       remoteTelemetry &&
       remoteTelemetry.position;
 
-    if (remoteDriven) {
+    if (isCalibrating() && calibrationDragPose) {
+      smX = calibrationDragPose.x;
+      smY = calibrationDragPose.y;
+      smZ = calibrationDragPose.z;
+    } else if (remoteDriven) {
       smX = remoteTelemetry.position.x;
       smY = remoteTelemetry.position.y;
       smZ = remoteTelemetry.position.z;
