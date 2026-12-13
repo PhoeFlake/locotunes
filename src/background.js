@@ -1,12 +1,18 @@
 'use strict';
 
-const DEFAULT_SPATIAL_CONFIG = {
+const DEFAULT_SETTINGS = {
   enabled: true,
-  mode: 'track',
+  mode: 'orbit',
   orbitType: '8d',
-  sens: 3,
   speed: 1,
+  width: 3,
   direction: 1,
+  sensitivity: 3,
+  headSmoothing: 0.25,
+  headDeadZone: 0.025,
+  invertX: false,
+  invertY: false,
+  dragHeight: 0,
   space: 0.6,
   depth: 0.8,
   brightness: 0.6,
@@ -17,10 +23,12 @@ const DEFAULT_SPATIAL_CONFIG = {
 let hydrated = false;
 let hydratePromise = null;
 let sidePanelPort = null;
-let syncSaveTimer = null;
+let saveSettingsTimer = null;
 
 let state = {
-  spatialConfig: { ...DEFAULT_SPATIAL_CONFIG },
+  settings: { ...DEFAULT_SETTINGS, target: { ...DEFAULT_SETTINGS.target } },
+  userPresets: [],
+  headphonesHintDismissed: false,
   activeSource: null,
   testSoundActive: false
 };
@@ -47,53 +55,92 @@ chrome.action.onClicked.addListener((tab) => {
   }
 });
 
+function mergeSettings(base, diff) {
+  if (!diff || typeof diff !== 'object') return base;
+  return {
+    ...base,
+    ...diff,
+    target: diff.target
+      ? { ...(base.target || DEFAULT_SETTINGS.target), ...diff.target }
+      : base.target || { ...DEFAULT_SETTINGS.target }
+  };
+}
+
 async function ensureHydrated() {
   if (hydrated) return;
   if (hydratePromise) return hydratePromise;
 
   hydratePromise = (async () => {
     try {
-      const [syncData, localData] = await Promise.all([
-        chrome.storage.sync.get(['spatialConfig']),
-        chrome.storage.local.get(['activeSource'])
+      const localData = await chrome.storage.local.get([
+        'settings',
+        'userPresets',
+        'headphonesHintDismissed',
+        'activeSource'
       ]);
-      if (syncData && syncData.spatialConfig) {
-        state.spatialConfig = {
-          ...DEFAULT_SPATIAL_CONFIG,
-          ...syncData.spatialConfig,
-          target: { ...DEFAULT_SPATIAL_CONFIG.target, ...(syncData.spatialConfig.target || {}) }
-        };
-      }
-      if (localData && localData.activeSource) {
-        state.activeSource = localData.activeSource;
+      if (localData) {
+        if (localData.settings) {
+          state.settings = mergeSettings(state.settings, localData.settings);
+        }
+        if (Array.isArray(localData.userPresets)) {
+          state.userPresets = localData.userPresets;
+        }
+        if (typeof localData.headphonesHintDismissed === 'boolean') {
+          state.headphonesHintDismissed = localData.headphonesHintDismissed;
+        }
+        if (localData.activeSource) {
+          state.activeSource = localData.activeSource;
+        }
       }
     } catch (_) {}
     hydrated = true;
+    updateBadge();
   })();
 
   return hydratePromise;
 }
 
-function persistLocalState() {
+function persistRuntimeState() {
   chrome.storage.local
     .set({
-      activeSource: state.activeSource
+      activeSource: state.activeSource,
+      userPresets: state.userPresets,
+      headphonesHintDismissed: state.headphonesHintDismissed
     })
     .catch(() => {});
 }
 
-function scheduleSaveSyncConfig() {
-  if (syncSaveTimer) clearTimeout(syncSaveTimer);
-  syncSaveTimer = setTimeout(() => {
-    const toSave = {
-      enabled: state.spatialConfig.enabled,
-      mode: state.spatialConfig.mode,
-      orbitType: state.spatialConfig.orbitType,
-      sens: state.spatialConfig.sens,
-      speed: state.spatialConfig.speed
-    };
-    chrome.storage.sync.set({ spatialConfig: toSave }).catch(() => {});
-  }, 250);
+function scheduleSaveSettings() {
+  if (saveSettingsTimer) clearTimeout(saveSettingsTimer);
+  saveSettingsTimer = setTimeout(() => {
+    chrome.storage.local.set({ settings: state.settings }).catch(() => {});
+  }, 150);
+}
+
+function updateBadge() {
+  const isAudioRunning = Boolean(state.activeSource || state.testSoundActive);
+  if (!isAudioRunning) {
+    chrome.action.setBadgeText({ text: '' }).catch(() => {});
+    return;
+  }
+
+  if (state.settings.enabled) {
+    const label =
+      state.settings.mode === 'orbit'
+        ? String(state.settings.orbitType || '8d').toUpperCase()
+        : 'ON';
+    chrome.action.setBadgeText({ text: label }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ color: '#45e8c4' }).catch(() => {});
+    if (chrome.action.setBadgeTextColor) {
+      chrome.action.setBadgeTextColor({ color: '#06231b' }).catch(() => {});
+    }
+  } else {
+    chrome.action.setBadgeText({ text: 'OFF' }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ color: '#475569' }).catch(() => {});
+    if (chrome.action.setBadgeTextColor) {
+      chrome.action.setBadgeTextColor({ color: '#eaf0f5' }).catch(() => {});
+    }
+  }
 }
 
 function notifySidePanel(message) {
@@ -170,19 +217,21 @@ async function stopOffscreenCapture() {
   }
 }
 
-async function stopActiveSource() {
-  await stopOffscreenCapture();
-  await stopTestSound();
-  state.activeSource = null;
-  persistLocalState();
-  notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
-}
-
 async function stopTestSound() {
   if (!state.testSoundActive) return;
   state.testSoundActive = false;
   await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP_TEST_SOUND' }).catch(() => {});
+  updateBadge();
   notifySidePanel({ type: 'TEST_SOUND_CHANGED', active: false });
+}
+
+async function stopActiveSource() {
+  await stopOffscreenCapture();
+  await stopTestSound();
+  state.activeSource = null;
+  persistRuntimeState();
+  updateBadge();
+  notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
 }
 
 async function toggleTestSound() {
@@ -194,14 +243,14 @@ async function toggleTestSound() {
   if (state.activeSource) {
     await stopOffscreenCapture();
     state.activeSource = null;
-    persistLocalState();
+    persistRuntimeState();
     notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
   }
 
   await ensureOffscreenDocument();
   const res = await chrome.runtime.sendMessage({
     type: 'OFFSCREEN_START_TEST_SOUND',
-    config: state.spatialConfig,
+    config: state.settings,
     telemetryEnabled: Boolean(sidePanelPort)
   });
 
@@ -210,6 +259,7 @@ async function toggleTestSound() {
   }
 
   state.testSoundActive = true;
+  updateBadge();
   notifySidePanel({ type: 'TEST_SOUND_CHANGED', active: true });
   return { ok: true, active: true };
 }
@@ -220,14 +270,24 @@ async function setRemoteTelemetry(enabled) {
   chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_TELEMETRY', enabled }).catch(() => {});
 }
 
-async function forwardSpatialConfig() {
+async function forwardConfigDiff(diff) {
   if (!state.activeSource && !state.testSoundActive) return;
   chrome.runtime
     .sendMessage({
-      type: 'OFFSCREEN_UPDATE_CONFIG',
-      config: state.spatialConfig
+      type: 'OFFSCREEN_UPDATE_CONFIG_DIFF',
+      diff
     })
     .catch(() => {});
+}
+
+async function applySettingsDiff(diff, { broadcast = false } = {}) {
+  state.settings = mergeSettings(state.settings, diff);
+  scheduleSaveSettings();
+  updateBadge();
+  await forwardConfigDiff(diff);
+  if (broadcast) {
+    notifySidePanel({ type: 'SETTINGS_UPDATED', settings: state.settings });
+  }
 }
 
 async function spatializeActiveTab() {
@@ -239,7 +299,7 @@ async function spatializeActiveTab() {
   if (isRestrictedUrl(tab.url)) {
     return {
       ok: false,
-      error: 'Browser system pages cannot be spatialized. Switch to a music or video tab.'
+      error: 'Browser system pages cannot be spatialized.'
     };
   }
 
@@ -251,7 +311,7 @@ async function spatializeActiveTab() {
     if (/invoked|permission|activeTab/i.test(msg)) {
       return {
         ok: false,
-        error: 'Click the LocoTunes toolbar icon once while on that tab, then click Spatialize Tab again.'
+        error: 'Click the LocoTunes toolbar icon once on this tab, then retry.'
       };
     }
     return { ok: false, error: `Tab capture unavailable: ${msg}` };
@@ -262,7 +322,7 @@ async function spatializeActiveTab() {
   const res = await chrome.runtime.sendMessage({
     type: 'OFFSCREEN_START_CAPTURE',
     streamId,
-    config: state.spatialConfig,
+    config: state.settings,
     telemetryEnabled: Boolean(sidePanelPort)
   });
 
@@ -277,11 +337,19 @@ async function spatializeActiveTab() {
     artwork: tab.favIconUrl || null,
     url: tab.url
   };
-  persistLocalState();
+  persistRuntimeState();
+  updateBadge();
   notifySidePanel({ type: 'TEST_SOUND_CHANGED', active: false });
   notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: state.activeSource });
   return { ok: true, activeSource: state.activeSource };
 }
+
+chrome.commands.onCommand.addListener(async (command) => {
+  await ensureHydrated();
+  if (command === 'toggle-spatial' || command === 'hold-to-bypass') {
+    await applySettingsDiff({ enabled: !state.settings.enabled }, { broadcast: true });
+  }
+});
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'locotunes-sidepanel') return;
@@ -315,7 +383,8 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (state.activeSource && state.activeSource.tabId === tabId) {
     await stopOffscreenCapture();
     state.activeSource = null;
-    persistLocalState();
+    persistRuntimeState();
+    updateBadge();
     notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
   }
 });
@@ -334,7 +403,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     ensureHydrated().then(() => {
       if (state.activeSource && state.activeSource.type === 'tabCapture') {
         state.activeSource = null;
-        persistLocalState();
+        persistRuntimeState();
+        updateBadge();
         notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
       }
     });
@@ -353,7 +423,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const activeTab = await getCurrentBrowserTab();
       return {
         ok: true,
-        spatialConfig: state.spatialConfig,
+        settings: state.settings,
+        userPresets: state.userPresets,
+        headphonesHintDismissed: state.headphonesHintDismissed,
         activeSource: state.activeSource,
         testSoundActive: state.testSoundActive,
         activeTab: formatTabInfo(activeTab)
@@ -373,18 +445,31 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return await toggleTestSound();
     }
 
-    if (msg.type === 'UPDATE_SPATIAL_CONFIG') {
-      if (msg.config) {
-        state.spatialConfig = {
-          ...state.spatialConfig,
-          ...msg.config,
-          target: msg.config.target
-            ? { ...state.spatialConfig.target, ...msg.config.target }
-            : state.spatialConfig.target
-        };
+    if (msg.type === 'UPDATE_CONFIG_DIFF' || msg.type === 'UPDATE_SPATIAL_CONFIG') {
+      const diff = msg.diff || msg.config || {};
+      await applySettingsDiff(diff, { broadcast: false });
+      return { ok: true };
+    }
+
+    if (msg.type === 'SAVE_USER_PRESET') {
+      const preset = msg.preset;
+      if (!preset || !preset.id || !preset.name || !preset.values) {
+        return { ok: false, error: 'Invalid preset.' };
       }
-      scheduleSaveSyncConfig();
-      await forwardSpatialConfig();
+      state.userPresets = [...state.userPresets.filter((p) => p.id !== preset.id), preset];
+      persistRuntimeState();
+      return { ok: true, userPresets: state.userPresets };
+    }
+
+    if (msg.type === 'DELETE_USER_PRESET') {
+      state.userPresets = state.userPresets.filter((p) => p.id !== msg.id);
+      persistRuntimeState();
+      return { ok: true, userPresets: state.userPresets };
+    }
+
+    if (msg.type === 'DISMISS_HEADPHONES_HINT') {
+      state.headphonesHintDismissed = true;
+      persistRuntimeState();
       return { ok: true };
     }
 

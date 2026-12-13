@@ -34,6 +34,7 @@
     enabled: true,
     mode: 'orbit',
     orbitType: '8d',
+    width: 3,
     sens: 3,
     speed: 1,
     direction: 1,
@@ -306,10 +307,11 @@
       let target = config.target || { x: 0, y: 0, z: -2 };
       if (config.mode === 'orbit' && MathLib) {
         clockT += dt;
+        const radius = Number.isFinite(config.width) ? config.width : config.sens;
         target = MathLib.computeOrbitTarget(
           clockT,
           config.orbitType,
-          config.sens,
+          radius,
           config.speed,
           config.direction
         );

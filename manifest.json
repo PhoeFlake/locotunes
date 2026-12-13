@@ -29,5 +29,19 @@
     "tabCapture",
     "offscreen",
     "storage"
-  ]
+  ],
+  "commands": {
+    "toggle-spatial": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Toggle 8D spatial audio on or off"
+    },
+    "hold-to-bypass": {
+      "suggested_key": {
+        "default": "Alt+Shift+B"
+      },
+      "description": "Compare bypassed stereo vs 8D spatial audio"
+    }
+  }
 }
