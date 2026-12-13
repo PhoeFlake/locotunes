@@ -6,6 +6,11 @@ const DEFAULT_SPATIAL_CONFIG = {
   orbitType: '8d',
   sens: 3,
   speed: 1,
+  direction: 1,
+  space: 0.6,
+  depth: 0.8,
+  brightness: 0.6,
+  volume: 1,
   target: { x: 0, y: 0, z: -2 }
 };
 
@@ -16,7 +21,8 @@ let syncSaveTimer = null;
 
 let state = {
   spatialConfig: { ...DEFAULT_SPATIAL_CONFIG },
-  activeSource: null
+  activeSource: null,
+  testSoundActive: false
 };
 
 try {
@@ -166,19 +172,56 @@ async function stopOffscreenCapture() {
 
 async function stopActiveSource() {
   await stopOffscreenCapture();
+  await stopTestSound();
   state.activeSource = null;
   persistLocalState();
   notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
 }
 
+async function stopTestSound() {
+  if (!state.testSoundActive) return;
+  state.testSoundActive = false;
+  await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP_TEST_SOUND' }).catch(() => {});
+  notifySidePanel({ type: 'TEST_SOUND_CHANGED', active: false });
+}
+
+async function toggleTestSound() {
+  if (state.testSoundActive) {
+    await stopTestSound();
+    return { ok: true, active: false };
+  }
+
+  if (state.activeSource) {
+    await stopOffscreenCapture();
+    state.activeSource = null;
+    persistLocalState();
+    notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: null });
+  }
+
+  await ensureOffscreenDocument();
+  const res = await chrome.runtime.sendMessage({
+    type: 'OFFSCREEN_START_TEST_SOUND',
+    config: state.spatialConfig,
+    telemetryEnabled: Boolean(sidePanelPort)
+  });
+
+  if (!res || !res.ok) {
+    return { ok: false, error: (res && res.error) || 'Failed to start test sound.' };
+  }
+
+  state.testSoundActive = true;
+  notifySidePanel({ type: 'TEST_SOUND_CHANGED', active: true });
+  return { ok: true, active: true };
+}
+
 async function setRemoteTelemetry(enabled) {
   await ensureHydrated();
-  if (!state.activeSource || state.activeSource.type !== 'tabCapture') return;
+  if (!state.activeSource && !state.testSoundActive) return;
   chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_TELEMETRY', enabled }).catch(() => {});
 }
 
 async function forwardSpatialConfig() {
-  if (!state.activeSource || state.activeSource.type !== 'tabCapture') return;
+  if (!state.activeSource && !state.testSoundActive) return;
   chrome.runtime
     .sendMessage({
       type: 'OFFSCREEN_UPDATE_CONFIG',
@@ -215,6 +258,7 @@ async function spatializeActiveTab() {
   }
 
   await ensureOffscreenDocument();
+  state.testSoundActive = false;
   const res = await chrome.runtime.sendMessage({
     type: 'OFFSCREEN_START_CAPTURE',
     streamId,
@@ -234,6 +278,7 @@ async function spatializeActiveTab() {
     url: tab.url
   };
   persistLocalState();
+  notifySidePanel({ type: 'TEST_SOUND_CHANGED', active: false });
   notifySidePanel({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: state.activeSource });
   return { ok: true, activeSource: state.activeSource };
 }
@@ -279,8 +324,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || !msg.type) return false;
 
   if (msg.type === 'OFFSCREEN_TELEMETRY') {
-    if (state.activeSource && state.activeSource.type === 'tabCapture') {
-      notifySidePanel({ type: 'REMOTE_TELEMETRY', source: 'tabCapture', payload: msg.payload });
+    if ((state.activeSource && state.activeSource.type === 'tabCapture') || state.testSoundActive) {
+      notifySidePanel({ type: 'REMOTE_TELEMETRY', source: 'offscreen', payload: msg.payload });
     }
     return false;
   }
@@ -310,6 +355,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         ok: true,
         spatialConfig: state.spatialConfig,
         activeSource: state.activeSource,
+        testSoundActive: state.testSoundActive,
         activeTab: formatTabInfo(activeTab)
       };
     }
@@ -321,6 +367,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === 'STOP_ACTIVE_SOURCE') {
       await stopActiveSource();
       return { ok: true };
+    }
+
+    if (msg.type === 'TOGGLE_TEST_SOUND') {
+      return await toggleTestSound();
     }
 
     if (msg.type === 'UPDATE_SPATIAL_CONFIG') {

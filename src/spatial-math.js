@@ -49,34 +49,81 @@
   }
 
   /**
-   * Computes the target (x, y, z) spatial coordinate for Auto Orbit mode.
+   * Computes target (x, y, z) coordinates for 2D, 4D, and 8D orbit modes.
+   * - 2d: left/right sweep only
+   * - 4d: full horizontal circle with radius breathing between 0.6x and 1.4x
+   * - 8d: 4D horizontal breathing circle plus slower, larger-amplitude elevation
    */
-  function computeOrbitTarget(clockT, orbitType, radius, speed) {
+  function computeOrbitTarget(clockT, orbitType, radius, speed, direction) {
     const safeT = Number.isFinite(clockT) ? clockT : 0;
-    const safeRadius = Number.isFinite(radius) ? radius : 3;
-    const safeSpeed = Number.isFinite(speed) ? speed : 1;
+    const safeRadius = Number.isFinite(radius) ? clamp(radius, 0.5, 12) : 3;
+    const safeSpeed = Number.isFinite(speed) ? clamp(speed, 0.1, 5) : 1;
+    const dir = direction === -1 ? -1 : 1;
     const t = safeT * 0.8 * safeSpeed;
 
     if (orbitType === '2d') {
       return {
-        x: Math.sin(t) * safeRadius,
+        x: Math.sin(dir * t) * safeRadius,
         y: 0,
         z: -2
       };
     }
 
+    const breath = 1 + 0.4 * Math.sin(t * 0.45);
+    const effR = safeRadius * breath;
+    const x = Math.sin(dir * t) * effR;
+    const z = -Math.cos(dir * t) * effR;
+
     if (orbitType === '4d') {
-      return {
-        x: Math.sin(t) * safeRadius,
-        y: 0,
-        z: -Math.cos(t) * safeRadius
-      };
+      return { x, y: 0, z };
     }
 
+    // 8D: independent slower elevation frequency (0.37x) with larger amplitude (1.15x)
+    const y = Math.sin(t * 0.37) * (safeRadius * 1.15);
+    return { x, y, z };
+  }
+
+  /**
+   * Computes psychoacoustic cues (front/back LPF, elevation 7.5kHz peaking EQ,
+   * distance/backness reverb send, and loudness-matched direct compensation)
+   * so 2D, 4D, and 8D sound clearly distinct while keeping volume independent of radius.
+   */
+  function computeAcousticCues(pos, opts) {
+    const p = pos || { x: 0, y: 0, z: -2 };
+    const x = Number.isFinite(p.x) ? p.x : 0;
+    const y = Number.isFinite(p.y) ? p.y : 0;
+    const z = Number.isFinite(p.z) ? p.z : -2;
+
+    const o = opts || {};
+    const space = Number.isFinite(o.space) ? clamp(o.space, 0, 1) : 0.6;
+    const depth = Number.isFinite(o.depth) ? clamp(o.depth, 0, 1) : 0.8;
+    const brightness = Number.isFinite(o.brightness) ? clamp(o.brightness, 0, 1) : 0.6;
+
+    const dist = Math.hypot(x, y, z) || 0.001;
+    // 0 when directly in front (-Z), 1 when directly behind (+Z)
+    const backness = clamp((z / dist + 1) / 2, 0, 1);
+    const elevNorm = clamp(y / dist, -1, 1);
+    const distNorm = clamp((dist - 0.6) / 10, 0, 1);
+
+    // Front (~16 kHz) -> behind (~5 kHz at depth=0.8) + slight distance air damping
+    const depthScale = clamp(depth / 0.8, 0, 1.15);
+    const lowpassHz = clamp(16000 - backness * 11000 * depthScale - distNorm * 800 * depth, 3200, 18000);
+
+    // Peaking EQ around 7.5 kHz rises with elevation
+    const elevGainDb = clamp(elevNorm * 6.5 * (0.35 + 0.65 * brightness), -4.5, 7.5);
+
+    // Reverb send rises with distance and when behind the listener
+    const rawSend = (0.06 + 0.36 * distNorm + 0.3 * backness) * (0.15 + 1.15 * space);
+    const reverbSend = space <= 0.001 ? 0 : clamp(rawSend, 0, 0.85);
+
+    // Compensate direct path slightly as reverb increases so total wet loudness stays constant
+    const directCompensation = clamp(1 / Math.sqrt(1 + reverbSend * reverbSend * 0.55), 0.72, 1);
+
     return {
-      x: Math.sin(t) * safeRadius,
-      y: Math.sin(t * 2) * (safeRadius * 0.75),
-      z: -Math.cos(t) * safeRadius
+      lowpassHz,
+      elevGainDb,
+      reverbSend,
+      directCompensation
     };
   }
 
@@ -106,6 +153,7 @@
     clamp,
     applyHeadTrackingFilter,
     computeOrbitTarget,
+    computeAcousticCues,
     smoothPosition
   };
 

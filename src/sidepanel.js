@@ -38,6 +38,7 @@
   const cameraControls = document.getElementById('cameraControls');
   const spatialOptions = document.getElementById('spatialOptions');
   const orbitTypeSelect = document.getElementById('orbitType');
+  const btnTestSound = document.getElementById('btnTestSound');
   const sonarWrap = document.getElementById('sonarWrap');
 
   let spatialConfig = {
@@ -70,6 +71,7 @@
 
   let currentActiveTab = null;
   let activeSource = null;
+  let testSoundActive = false;
   let remoteTelemetry = null;
   let lastRemoteTargetPushMs = 0;
 
@@ -92,12 +94,24 @@
       renderActiveTabCard();
     } else if (msg.type === 'ACTIVE_SOURCE_CHANGED') {
       activeSource = msg.activeSource;
-      if (!activeSource) {
+      if (!activeSource && !testSoundActive) {
         remoteTelemetry = null;
       }
       renderActiveTabCard();
+    } else if (msg.type === 'TEST_SOUND_CHANGED') {
+      testSoundActive = Boolean(msg.active);
+      if (!testSoundActive && !activeSource) {
+        remoteTelemetry = null;
+      }
+      renderTestSoundButton();
     } else if (msg.type === 'REMOTE_TELEMETRY') {
       remoteTelemetry = msg.payload || null;
+      if (remoteTelemetry && typeof remoteTelemetry.testSoundActive === 'boolean') {
+        if (remoteTelemetry.testSoundActive !== testSoundActive) {
+          testSoundActive = remoteTelemetry.testSoundActive;
+          renderTestSoundButton();
+        }
+      }
     } else if (msg.type === 'CAMERA_PERMISSION_GRANTED') {
       handleCameraPermissionGranted();
     }
@@ -266,6 +280,30 @@
     renderActiveTabCard();
     setStatus(`Spatializing: ${activeSource.title}`, 'ok');
   });
+
+  function renderTestSoundButton() {
+    if (!btnTestSound) return;
+    if (testSoundActive) {
+      btnTestSound.textContent = 'Stop Test Sound';
+      btnTestSound.classList.add('danger-outline');
+    } else {
+      btnTestSound.textContent = 'Test Sound (Pink Noise)';
+      btnTestSound.classList.remove('danger-outline');
+    }
+  }
+
+  if (btnTestSound) {
+    btnTestSound.addEventListener('click', async () => {
+      const res = await chrome.runtime.sendMessage({ type: 'TOGGLE_TEST_SOUND' });
+      if (!res || !res.ok) {
+        setStatus((res && res.error) || 'Failed to toggle test sound.', 'bad');
+        return;
+      }
+      testSoundActive = Boolean(res.active);
+      renderTestSoundButton();
+      setStatus(testSoundActive ? 'Playing looping pink noise through spatial graph.' : 'Test sound stopped.', testSoundActive ? 'ok' : null);
+    });
+  }
 
   // ---------- MANUAL DRAG ----------
   function handleManualPoint(clientX, clientY) {
@@ -491,8 +529,7 @@
 
     const remoteDrivenOrbit =
       spatialConfig.mode === 'orbit' &&
-      activeSource &&
-      activeSource.type === 'tabCapture' &&
+      ((activeSource && activeSource.type === 'tabCapture') || testSoundActive) &&
       remoteTelemetry &&
       remoteTelemetry.position;
 
@@ -572,7 +609,9 @@
         }
         currentActiveTab = res.activeTab || null;
         activeSource = res.activeSource || null;
+        testSoundActive = Boolean(res.testSoundActive);
         renderActiveTabCard();
+        renderTestSoundButton();
       }
     } catch (_) {}
   }

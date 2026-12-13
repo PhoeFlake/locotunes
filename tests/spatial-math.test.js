@@ -3,7 +3,7 @@
 const assert = require('assert');
 const math = require('../src/spatial-math.js');
 
-// Dead zone keeps minor jitter centered at zero
+// --- Head tracking filter ---
 const insideDz = math.applyHeadTrackingFilter(
   0.015,
   -0.018,
@@ -16,7 +16,6 @@ assert.strictEqual(insideDz.pitch, 0);
 assert.strictEqual(insideDz.x, 0);
 assert.strictEqual(insideDz.y, 0);
 
-// Outside dead zone smooths step input without jumping straight to full target
 const outsideDz = math.applyHeadTrackingFilter(
   0.125,
   -0.075,
@@ -26,10 +25,9 @@ const outsideDz = math.applyHeadTrackingFilter(
 );
 assert(Math.abs(outsideDz.yaw - 0.025) < 1e-6);
 assert(Math.abs(outsideDz.pitch - -0.0125) < 1e-6);
-assert(outsideDz.x < 0, 'Positive yaw turns head right -> default negative X pan');
-assert(outsideDz.y > 0, 'Negative pitch -> positive Y elevation');
+assert(outsideDz.x < 0);
+assert(outsideDz.y > 0);
 
-// Axis inversion flips sign cleanly
 const inverted = math.applyHeadTrackingFilter(
   0.125,
   -0.075,
@@ -39,6 +37,60 @@ const inverted = math.applyHeadTrackingFilter(
 );
 assert(inverted.x > 0);
 assert(inverted.y < 0);
+
+// --- 2D vs 4D vs 8D orbit trajectories ---
+for (let t = 0; t < 20; t += 0.5) {
+  const p2 = math.computeOrbitTarget(t, '2d', 4, 1);
+  assert.strictEqual(p2.y, 0);
+  assert.strictEqual(p2.z, -2);
+  assert(Math.abs(p2.x) <= 4.0001);
+}
+
+let minR4 = Infinity;
+let maxR4 = 0;
+for (let t = 0; t < 40; t += 0.1) {
+  const p4 = math.computeOrbitTarget(t, '4d', 4, 1);
+  assert.strictEqual(p4.y, 0);
+  const r4 = Math.hypot(p4.x, p4.z);
+  minR4 = Math.min(minR4, r4);
+  maxR4 = Math.max(maxR4, r4);
+}
+assert(minR4 <= 4 * 0.62, `4D min radius ${minR4} should reach ~0.6x (2.4)`);
+assert(maxR4 >= 4 * 1.38, `4D max radius ${maxR4} should reach ~1.4x (5.6)`);
+
+let maxY8 = 0;
+let ySignChanges = 0;
+let prevY = 0;
+for (let t = 0; t < 40; t += 0.1) {
+  const p8 = math.computeOrbitTarget(t, '8d', 4, 1);
+  maxY8 = Math.max(maxY8, Math.abs(p8.y));
+  if (t > 0 && ((prevY < 0 && p8.y >= 0) || (prevY > 0 && p8.y <= 0))) {
+    ySignChanges++;
+  }
+  prevY = p8.y;
+}
+assert(maxY8 > 4 * 1.1, `8D elevation peak ${maxY8} should exceed base radius`);
+assert(ySignChanges < 6, `8D elevation should oscillate slower than azimuth (got ${ySignChanges} crossings)`);
+
+// Direction reverses horizontal sweep
+const cw = math.computeOrbitTarget(1.0, '4d', 3, 1, 1);
+const ccw = math.computeOrbitTarget(1.0, '4d', 3, 1, -1);
+assert(Math.abs(cw.x + ccw.x) < 1e-6 && Math.abs(cw.z - ccw.z) < 1e-6);
+
+// --- Acoustic cues ---
+const frontCue = math.computeAcousticCues({ x: 0, y: 0, z: -2 }, { space: 0.6, depth: 0.8, brightness: 0.6 });
+const backCue = math.computeAcousticCues({ x: 0, y: 0, z: 2 }, { space: 0.6, depth: 0.8, brightness: 0.6 });
+assert(frontCue.lowpassHz > 14000, `Front lowpass ${frontCue.lowpassHz} should be ~16kHz`);
+assert(backCue.lowpassHz <= 5500, `Back lowpass ${backCue.lowpassHz} should drop near ~5kHz`);
+assert(backCue.reverbSend > frontCue.reverbSend, 'Behind-head source should send more reverb');
+
+const farCue = math.computeAcousticCues({ x: 0, y: 0, z: -9 }, { space: 0.6, depth: 0.8, brightness: 0.6 });
+assert(farCue.reverbSend > frontCue.reverbSend, 'Distant source should increase reverb send');
+assert(farCue.directCompensation >= 0.72 && farCue.directCompensation <= 1);
+
+const highCue = math.computeAcousticCues({ x: 0, y: 4, z: -1 }, { brightness: 0.8 });
+const lowCue = math.computeAcousticCues({ x: 0, y: -4, z: -1 }, { brightness: 0.8 });
+assert(highCue.elevGainDb > 3 && lowCue.elevGainDb < 0, 'Elevation EQ should boost above and cut below');
 
 // Smooth position sanity
 const sm = math.smoothPosition({ x: 0, y: 0, z: -2 }, { x: 3, y: 1, z: -4 }, 1 / 60);
