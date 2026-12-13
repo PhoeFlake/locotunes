@@ -147,6 +147,12 @@ const highCue = math.computeAcousticCues({ x: 0, y: 4, z: -1 }, { brightness: 0.
 const lowCue = math.computeAcousticCues({ x: 0, y: -4, z: -1 }, { brightness: 0.8 });
 assert(highCue.elevGainDb > 3 && lowCue.elevGainDb < 0);
 
+const warmNeutral = math.computeAcousticCues({ x: 0, y: 0, z: -2 }, { warmth: 0.5 });
+const warmRich = math.computeAcousticCues({ x: 0, y: 0, z: -2 }, { warmth: 1.0 });
+const warmLean = math.computeAcousticCues({ x: 0, y: 0, z: -2 }, { warmth: 0.0 });
+assert.strictEqual(warmNeutral.warmthGainDb, 0);
+assert(warmRich.warmthGainDb > 0 && warmLean.warmthGainDb < 0);
+
 const sm = math.smoothPosition({ x: 0, y: 0, z: -2 }, { x: 3, y: 1, z: -4 }, 1 / 60);
 assert(Math.abs(sm.x - 0.45) < 1e-6);
 assert(Number.isFinite(sm.y) && Number.isFinite(sm.z));

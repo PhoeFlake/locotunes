@@ -174,6 +174,7 @@
     const space = Number.isFinite(o.space) ? clamp(o.space, 0, 1) : 0.6;
     const depth = Number.isFinite(o.depth) ? clamp(o.depth, 0, 1) : 0.8;
     const brightness = Number.isFinite(o.brightness) ? clamp(o.brightness, 0, 1) : 0.6;
+    const warmth = Number.isFinite(o.warmth) ? clamp(o.warmth, 0, 1) : 0.5;
 
     const dist = Math.hypot(x, y, z) || 0.001;
     const backness = clamp((z / dist + 1) / 2, 0, 1);
@@ -183,6 +184,8 @@
     const depthScale = clamp(depth / 0.8, 0, 1.15);
     const lowpassHz = clamp(16000 - backness * 11000 * depthScale - distNorm * 800 * depth, 3200, 18000);
     const elevGainDb = clamp(elevNorm * 6.5 * (0.35 + 0.65 * brightness), -4.5, 7.5);
+    // Warmth low-shelf around 180 Hz: 0.5 = 0 dB neutral, 0 = -4 dB, 1 = +5 dB
+    const warmthGainDb = warmth >= 0.5 ? (warmth - 0.5) * 10 : (warmth - 0.5) * 8;
 
     const rawSend = (0.06 + 0.36 * distNorm + 0.3 * backness) * (0.15 + 1.15 * space);
     const reverbSend = space <= 0.001 ? 0 : clamp(rawSend, 0, 0.85);
@@ -191,6 +194,7 @@
     return {
       lowpassHz,
       elevGainDb,
+      warmthGainDb,
       reverbSend,
       directCompensation
     };

@@ -300,12 +300,40 @@
       <button id="btnTestSound" class="ghost-btn flex-btn" type="button">Test sound</button>
     </div>
 
-    <details class="advanced-box">
+    <details class="advanced-box" id="soundToneBox">
       <summary>Brightness &amp; tone</summary>
       <div class="advanced-body">
         <div class="field">
-          <label for="brightnessSlider">Brightness <span class="val" id="brightnessVal">60%</span></label>
+          <label for="brightnessSlider">
+            <span class="label-with-tip">
+              Brightness
+              <span
+                class="help-tip"
+                tabindex="0"
+                role="note"
+                aria-label="About brightness"
+                data-tip="Shapes crisp 7.5 kHz presence as sound rises above ear level."
+              >?</span>
+            </span>
+            <span class="val" id="brightnessVal">60%</span>
+          </label>
           <input type="range" id="brightnessSlider" min="0" max="1" step="0.05" value="0.6">
+        </div>
+        <div class="field">
+          <label for="warmthSlider">
+            <span class="label-with-tip">
+              Warmth
+              <span
+                class="help-tip"
+                tabindex="0"
+                role="note"
+                aria-label="About warmth"
+                data-tip="Low-shelf tone at 180 Hz. Lower for leaner bass; higher for fuller warmth."
+              >?</span>
+            </span>
+            <span class="val" id="warmthVal">50%</span>
+          </label>
+          <input type="range" id="warmthSlider" min="0" max="1" step="0.05" value="0.5">
         </div>
       </div>
     </details>

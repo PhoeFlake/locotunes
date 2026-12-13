@@ -15,6 +15,7 @@
   let analyser = null;
   let frontBackLpf = null;
   let elevPeaking = null;
+  let warmthShelf = null;
   let panner = null;
   let wetDirectGain = null;
   let reverbSendGain = null;
@@ -64,6 +65,7 @@
     space: 0.6,
     depth: 0.8,
     brightness: 0.6,
+    warmth: 0.5,
     volume: 1,
     target: { x: 0, y: 0, z: -2 }
   };
@@ -149,6 +151,11 @@
     elevPeaking.Q.value = 1.4;
     elevPeaking.gain.value = 0;
 
+    warmthShelf = audioCtx.createBiquadFilter();
+    warmthShelf.type = 'lowshelf';
+    warmthShelf.frequency.value = 180;
+    warmthShelf.gain.value = 0;
+
     panner = audioCtx.createPanner();
     panner.panningModel = 'HRTF';
     panner.distanceModel = 'linear';
@@ -191,7 +198,8 @@
 
     analyser.connect(frontBackLpf);
     frontBackLpf.connect(elevPeaking);
-    elevPeaking.connect(panner);
+    elevPeaking.connect(warmthShelf);
+    warmthShelf.connect(panner);
     panner.connect(wetDirectGain);
     wetDirectGain.connect(wetMasterGain);
 
@@ -235,10 +243,12 @@
       const cues = MathLib.computeAcousticCues(pos, {
         space: config.space,
         depth: config.depth,
-        brightness: config.brightness
+        brightness: config.brightness,
+        warmth: config.warmth
       });
       if (frontBackLpf) frontBackLpf.frequency.setTargetAtTime(cues.lowpassHz, now, 0.04);
       if (elevPeaking) elevPeaking.gain.setTargetAtTime(cues.elevGainDb, now, 0.04);
+      if (warmthShelf) warmthShelf.gain.setTargetAtTime(cues.warmthGainDb, now, 0.04);
       if (reverbSendGain) reverbSendGain.gain.setTargetAtTime(cues.reverbSend, now, 0.04);
       if (wetDirectGain) wetDirectGain.gain.setTargetAtTime(cues.directCompensation, now, 0.04);
     }
@@ -283,6 +293,7 @@
     analyser = null;
     frontBackLpf = null;
     elevPeaking = null;
+    warmthShelf = null;
     panner = null;
     wetDirectGain = null;
     reverbSendGain = null;

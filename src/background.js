@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS = {
   space: 0.6,
   depth: 0.8,
   brightness: 0.6,
+  warmth: 0.5,
   volume: 1,
   target: { x: 0, y: 0, z: -2 }
 };

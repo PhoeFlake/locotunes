@@ -70,6 +70,7 @@
     space: 0.6,
     depth: 0.8,
     brightness: 0.6,
+    warmth: 0.5,
     volume: 1,
     target: { x: 0, y: 0, z: -2 }
   };
@@ -186,6 +187,8 @@
   const volumeVal = document.getElementById('volumeVal');
   const brightnessSlider = document.getElementById('brightnessSlider');
   const brightnessVal = document.getElementById('brightnessVal');
+  const warmthSlider = document.getElementById('warmthSlider');
+  const warmthVal = document.getElementById('warmthVal');
   const btnTestSound = document.getElementById('btnTestSound');
 
   // Footer
@@ -458,6 +461,10 @@
     brightnessVal.textContent = Math.round(settings.brightness * 100) + '%';
     updateRangeFill(brightnessSlider);
 
+    warmthSlider.value = String(settings.warmth);
+    warmthVal.textContent = Math.round(settings.warmth * 100) + '%';
+    updateRangeFill(warmthSlider);
+
     renderCalibrationCard();
     renderPresets();
   }
@@ -646,7 +653,8 @@
           direction: settings.direction,
           space: settings.space,
           depth: settings.depth,
-          brightness: settings.brightness
+          brightness: settings.brightness,
+          warmth: settings.warmth
         }
       };
       const res = await chrome.runtime.sendMessage({ type: 'SAVE_USER_PRESET', preset });
@@ -899,6 +907,7 @@
   depthSlider.addEventListener('input', () => patchSettings({ depth: parseFloat(depthSlider.value) }));
   volumeSlider.addEventListener('input', () => patchSettings({ volume: parseFloat(volumeSlider.value) }));
   brightnessSlider.addEventListener('input', () => patchSettings({ brightness: parseFloat(brightnessSlider.value) }));
+  warmthSlider.addEventListener('input', () => patchSettings({ warmth: parseFloat(warmthSlider.value) }));
   btnTestSound.addEventListener('click', async () => {
     clearError();
     const res = await chrome.runtime.sendMessage({ type: 'TOGGLE_TEST_SOUND' });
