@@ -62,6 +62,7 @@
   let baselinePitch = 0;
   let lastRawYaw = 0;
   let lastRawPitch = 0;
+  let filteredHead = { yaw: 0, pitch: 0 };
   let modelsReady = false;
   let camReady = false;
   let camStream = null;
@@ -98,17 +99,22 @@
     } else if (msg.type === 'REMOTE_TELEMETRY') {
       remoteTelemetry = msg.payload || null;
     } else if (msg.type === 'CAMERA_PERMISSION_GRANTED') {
-      if (awaitingCameraPermission) {
-        awaitingCameraPermission = false;
-        startCameraFlow();
-      }
+      handleCameraPermissionGranted();
     }
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === 'CAMERA_PERMISSION_GRANTED' && awaitingCameraPermission) {
-      awaitingCameraPermission = false;
+  function handleCameraPermissionGranted() {
+    if (!awaitingCameraPermission) return;
+    awaitingCameraPermission = false;
+    setStatus('Camera permission granted — starting camera...', null);
+    setTimeout(() => {
       startCameraFlow();
+    }, 250);
+  }
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === 'CAMERA_PERMISSION_GRANTED') {
+      handleCameraPermissionGranted();
     }
   });
 
@@ -300,24 +306,64 @@
   });
 
   // ---------- HEAD TRACKING ----------
+  function formatError(err, fallback) {
+    if (!err) return fallback;
+    const name = err.name ? `${err.name}: ` : '';
+    const msg = err.message || String(err);
+    return `${name}${msg}` || fallback;
+  }
+
   async function loadModels() {
     if (modelsReady) return;
-    const MODEL_URL = chrome.runtime.getURL('models');
-    await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
-    await faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL);
+    // Initialize webgl/cpu backend explicitly so TFJS never attempts WASM eval under strict CSP
+    if (faceapi.tf && typeof faceapi.tf.setBackend === 'function') {
+      try {
+        await faceapi.tf.setBackend('webgl');
+      } catch (_) {
+        await faceapi.tf.setBackend('cpu');
+      }
+      await faceapi.tf.ready();
+    }
+    // Use origin-relative pathname because face-api's URI parser strips a slash from chrome-extension://
+    const modelPath = new URL(chrome.runtime.getURL('models')).pathname;
+    await faceapi.nets.tinyFaceDetector.loadFromUri(modelPath);
+    await faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelPath);
     modelsReady = true;
   }
 
   async function startCameraFlow() {
     startCamBtn.disabled = true;
-    setStatus('Requesting camera + loading local tracking models...', null);
+    setStatus('Checking camera permission...', null);
     setFaceFlag('starting...');
+
+    if (navigator.permissions && navigator.permissions.query) {
+      try {
+        const perm = await navigator.permissions.query({ name: 'camera' });
+        if (perm.state === 'denied') {
+          startCamBtn.disabled = false;
+          setFaceFlag('blocked', 'bad');
+          setStatus('Camera blocked in Chrome settings — allow camera for LocoTunes and retry.', 'bad');
+          return;
+        }
+        if (perm.state === 'prompt') {
+          startCamBtn.disabled = false;
+          awaitingCameraPermission = true;
+          setFaceFlag('grant access', 'bad');
+          setStatus('Opening camera permission tab...', null);
+          chrome.tabs.create({ url: chrome.runtime.getURL('permissions.html') }).catch(() => {});
+          return;
+        }
+      } catch (_) {}
+    }
+
+    setStatus('Requesting camera + loading local tracking models...', null);
     try {
       camStream = await navigator.mediaDevices.getUserMedia({
         video: { width: 320, height: 240 },
         audio: false
       });
       video.srcObject = camStream;
+      await video.play().catch(() => {});
       camReady = true;
       camBadge.classList.add('live');
       stopCamBtn.disabled = false;
@@ -326,8 +372,8 @@
         setStatus('Tracking — Turn head left/right for pan, nod up/down for elevation.', 'ok');
         recenterBtn.disabled = false;
         setMode('track');
-      } catch (_) {
-        setStatus('Camera on, but model load failed. Switched to Auto Orbit.', 'bad');
+      } catch (modelErr) {
+        setStatus(`Model load failed (${formatError(modelErr, 'unknown error')}). Switched to Auto Orbit.`, 'bad');
         setFaceFlag('model failed', 'bad');
         setMode('orbit');
       }
@@ -337,10 +383,10 @@
       if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
         awaitingCameraPermission = true;
         setFaceFlag('grant access', 'bad');
-        setStatus('Opening camera permission tab...', null);
+        setStatus(`Camera permission needed (${formatError(camErr, 'NotAllowedError')}). Opening helper tab...`, null);
         chrome.tabs.create({ url: chrome.runtime.getURL('permissions.html') }).catch(() => {});
       } else {
-        setStatus('Camera unavailable. Switched to Auto Orbit.', 'bad');
+        setStatus(`Camera failed (${formatError(camErr, 'unavailable')}). Switched to Auto Orbit.`, 'bad');
         setFaceFlag('camera error', 'bad');
         setMode('orbit');
       }
@@ -356,6 +402,7 @@
     }
     video.srcObject = null;
     camReady = false;
+    filteredHead = { yaw: 0, pitch: 0 };
     camBadge.classList.remove('live');
     stopCamBtn.disabled = true;
     recenterBtn.disabled = true;
@@ -368,6 +415,7 @@
   recenterBtn.addEventListener('click', () => {
     baselineYaw = lastRawYaw;
     baselinePitch = lastRawPitch;
+    filteredHead = { yaw: 0, pitch: 0 };
     setStatus('Recentered to current head position.', 'ok');
   });
 
@@ -382,7 +430,7 @@
   }
 
   async function detectLoop() {
-    if (spatialConfig.mode === 'track' && camReady && modelsReady) {
+    if (spatialConfig.mode === 'track' && camReady && modelsReady && video.readyState >= 2 && video.videoWidth > 0) {
       try {
         const det = await faceapi
           .detectSingleFace(
@@ -410,10 +458,21 @@
           const perpDy = eyeDx;
           lastRawPitch = (noseDx * perpDx + noseDy * perpDy) / (eyeDist * eyeDist);
 
-          const sens = spatialConfig.sens;
-          targetX = -(lastRawYaw - baselineYaw) * sens * 3.5;
-          targetY = -(lastRawPitch - baselinePitch) * sens * 3.5;
-          targetZ = -2;
+          const filtered = MathLib.applyHeadTrackingFilter(
+            lastRawYaw,
+            lastRawPitch,
+            { yaw: baselineYaw, pitch: baselinePitch },
+            filteredHead,
+            {
+              deadZone: 0.025,
+              smoothing: 0.25,
+              sensitivity: spatialConfig.sens
+            }
+          );
+          filteredHead = { yaw: filtered.yaw, pitch: filtered.pitch };
+          targetX = filtered.x;
+          targetY = filtered.y;
+          targetZ = filtered.z;
           pushConfigUpdate(false);
         } else {
           setFaceFlag('no face detected', 'bad');

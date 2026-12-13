@@ -6,6 +6,48 @@
     return Math.max(min, Math.min(max, val));
   }
 
+  function applyDeadZone(delta, deadZone) {
+    if (!Number.isFinite(delta)) return 0;
+    const dz = Number.isFinite(deadZone) && deadZone > 0 ? deadZone : 0;
+    const abs = Math.abs(delta);
+    if (abs <= dz) return 0;
+    return Math.sign(delta) * (abs - dz);
+  }
+
+  /**
+   * Filters raw yaw/pitch head tracking readings with baseline offset,
+   * dead zone, exponential smoothing, axis inversion, and sensitivity.
+   */
+  function applyHeadTrackingFilter(rawYaw, rawPitch, baseline, prevSmoothed, opts) {
+    const o = opts || {};
+    const deadZone = Number.isFinite(o.deadZone) ? clamp(o.deadZone, 0, 0.25) : 0.025;
+    const smoothing = Number.isFinite(o.smoothing) ? clamp(o.smoothing, 0.05, 1) : 0.25;
+    const sens = Number.isFinite(o.sensitivity) ? clamp(o.sensitivity, 0.5, 12) : 3;
+    const signX = o.invertX ? 1 : -1;
+    const signY = o.invertY ? 1 : -1;
+
+    const baseYaw = baseline && Number.isFinite(baseline.yaw) ? baseline.yaw : 0;
+    const basePitch = baseline && Number.isFinite(baseline.pitch) ? baseline.pitch : 0;
+
+    const activeYaw = applyDeadZone((Number.isFinite(rawYaw) ? rawYaw : baseYaw) - baseYaw, deadZone);
+    const activePitch = applyDeadZone((Number.isFinite(rawPitch) ? rawPitch : basePitch) - basePitch, deadZone);
+
+    const prevYaw = prevSmoothed && Number.isFinite(prevSmoothed.yaw) ? prevSmoothed.yaw : 0;
+    const prevPitch = prevSmoothed && Number.isFinite(prevSmoothed.pitch) ? prevSmoothed.pitch : 0;
+
+    const yaw = prevYaw + (activeYaw - prevYaw) * smoothing;
+    const pitch = prevPitch + (activePitch - prevPitch) * smoothing;
+
+    const limit = sens * 1.5;
+    return {
+      yaw: yaw || 0,
+      pitch: pitch || 0,
+      x: clamp(signX * yaw * sens * 3.5, -limit, limit) || 0,
+      y: clamp(signY * pitch * sens * 3.5, -limit, limit) || 0,
+      z: -2
+    };
+  }
+
   /**
    * Computes the target (x, y, z) spatial coordinate for Auto Orbit mode.
    */
@@ -62,6 +104,7 @@
 
   const api = {
     clamp,
+    applyHeadTrackingFilter,
     computeOrbitTarget,
     smoothPosition
   };
