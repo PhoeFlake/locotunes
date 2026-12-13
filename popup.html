@@ -167,6 +167,13 @@
     <div class="inline-row">
       <button id="btnCalibrate" class="ghost-btn flex-btn" type="button" disabled>Calibrate</button>
       <button id="btnRecenter" class="ghost-btn flex-btn" type="button" disabled>Recenter</button>
+      <span
+        class="help-tip tip-right"
+        tabindex="0"
+        role="note"
+        aria-label="About head tracking calibration"
+        data-tip="Maps your personal left/right and up/down head range. You can also drag the sonar dot during any step."
+      >?</span>
     </div>
 
     <div class="cal-card" id="calibrationCard" hidden>
@@ -196,18 +203,65 @@
       <summary>Advanced</summary>
       <div class="advanced-body">
         <div class="field">
-          <label for="smoothingSlider">Smoothing <span class="val" id="smoothingVal">0.25</span></label>
+          <label for="smoothingSlider">
+            <span class="label-with-tip">
+              Smoothing
+              <span
+                class="help-tip"
+                tabindex="0"
+                role="note"
+                aria-label="About smoothing"
+                data-tip="Controls how fast sound follows head movement. Lower is smoother; higher is snappier."
+              >?</span>
+            </span>
+            <span class="val" id="smoothingVal">0.25</span>
+          </label>
           <input type="range" id="smoothingSlider" min="0.05" max="0.8" step="0.05" value="0.25">
         </div>
         <div class="field">
-          <label for="deadZoneSlider">Dead zone <span class="val" id="deadZoneVal">0.025</span></label>
+          <label for="deadZoneSlider">
+            <span class="label-with-tip">
+              Dead zone
+              <span
+                class="help-tip"
+                tabindex="0"
+                role="note"
+                aria-label="About dead zone"
+                data-tip="Ignores small head jitter near center so sound stays steady when still."
+              >?</span>
+            </span>
+            <span class="val" id="deadZoneVal">0.025</span>
+          </label>
           <input type="range" id="deadZoneSlider" min="0" max="0.1" step="0.005" value="0.025">
         </div>
         <div class="inline-row">
-          <button id="btnInvertX" class="ghost-btn flex-btn toggle-chip" type="button" aria-pressed="false">Invert X</button>
-          <button id="btnInvertY" class="ghost-btn flex-btn toggle-chip" type="button" aria-pressed="false">Invert Y</button>
+          <button
+            id="btnInvertX"
+            class="ghost-btn flex-btn toggle-chip tip-left"
+            type="button"
+            aria-pressed="false"
+            title="Flips left/right pan: turning right shifts sound right instead of keeping it fixed in front."
+            data-tip="Flips left/right pan: turning right shifts sound right instead of keeping it fixed in front."
+          >Invert X</button>
+          <button
+            id="btnInvertY"
+            class="ghost-btn flex-btn toggle-chip tip-right"
+            type="button"
+            aria-pressed="false"
+            title="Flips up/down height: tilting your head up lowers sound instead of raising it."
+            data-tip="Flips up/down height: tilting your head up lowers sound instead of raising it."
+          >Invert Y</button>
         </div>
-        <button id="btnResetCal" class="ghost-btn full" type="button" disabled>Reset calibration</button>
+        <div class="inline-row">
+          <button id="btnResetCal" class="ghost-btn flex-btn" type="button" disabled>Reset calibration</button>
+          <span
+            class="help-tip tip-right"
+            tabindex="0"
+            role="note"
+            aria-label="About reset calibration"
+            data-tip="Clears your 5-point head calibration and restores default tracking range."
+          >?</span>
+        </div>
       </div>
     </details>
   </section>
