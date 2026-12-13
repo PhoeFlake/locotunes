@@ -8,68 +8,83 @@
 </head>
 <body>
 
-<div class="hint-banner" id="headphonesBanner" role="region" aria-label="Headphones tip" style="display:none;">
-  <span class="hint-text">Use headphones for the full effect.</span>
-  <button id="btnDismissHint" class="icon-btn" type="button" aria-label="Dismiss headphones tip">&times;</button>
-</div>
-
 <header class="app-header">
   <div class="brand">
-    <svg class="brand-logo" viewBox="0 0 32 32" aria-hidden="true">
-      <circle cx="16" cy="16" r="14" fill="#121826" stroke="#2a3547" stroke-width="1.5"/>
-      <circle cx="16" cy="16" r="9.5" fill="none" stroke="#2a3547" stroke-width="1.2"/>
-      <circle cx="16" cy="16" r="2.2" fill="#b4c0d0"/>
-      <circle cx="23" cy="9" r="3" fill="#45e8c4"/>
+    <svg class="brand-logo" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9.5" fill="none" stroke="#45e8c4" stroke-width="1.8"/>
+      <circle cx="15.5" cy="8.5" r="2.5" fill="#45e8c4"/>
     </svg>
-    <div class="brand-titles">
-      <div class="eyebrow">LOCOTUNES</div>
-      <span class="brand-sub">Works on any audio tab</span>
-    </div>
+    <span class="eyebrow">LOCOTUNES</span>
   </div>
 
-  <button
-    id="btnMasterSwitch"
-    class="switch-btn"
-    type="button"
-    role="switch"
-    aria-checked="true"
-    aria-label="Enable spatial audio"
-  >
-    <span class="switch-label" id="masterSwitchLabel">On</span>
-    <span class="switch-track"><span class="switch-thumb"></span></span>
-  </button>
+  <div class="header-actions">
+    <button
+      id="btnMasterSwitch"
+      class="switch-btn"
+      type="button"
+      role="switch"
+      aria-checked="true"
+      aria-label="Enable spatial audio"
+    >
+      <span class="switch-track"><span class="switch-thumb"></span></span>
+    </button>
+
+    <div class="menu-wrap">
+      <button
+        id="btnHeaderMenu"
+        class="menu-btn"
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded="false"
+        aria-label="More options"
+      >&middot;&middot;&middot;</button>
+      <div class="popover-menu header-menu" id="headerMenu" role="menu" hidden>
+        <button class="menu-item" id="menuShortcuts" type="button" role="menuitem">
+          <span>Shortcuts</span>
+          <span class="menu-meta">Alt+Shift+S / B</span>
+        </button>
+        <div class="menu-item menu-note" id="menuTip" role="menuitem" tabindex="-1">
+          <span>Use headphones for the full effect.</span>
+        </div>
+        <button class="menu-item" id="menuSidePanel" type="button" role="menuitem">
+          <span>Open in side panel</span>
+        </button>
+      </div>
+    </div>
+  </div>
 </header>
 
 <section class="hero" aria-label="Spatial radar and tab capture">
-  <div class="tab-chip" id="tabChip">
-    <img id="activeTabIcon" class="tab-favicon" alt="" src="">
-    <span class="tab-chip-title" id="activeTabTitle">Detecting active tab...</span>
-  </div>
-
   <div class="sonar-wrap" id="sonarWrap">
     <svg class="sonar" viewBox="0 0 200 200" aria-label="Spatial sound radar">
-      <circle class="ring audio-ring outer" cx="100" cy="100" r="94"/>
-      <circle class="ring audio-ring mid" cx="100" cy="100" r="64"/>
-      <circle class="ring audio-ring inner" cx="100" cy="100" r="34"/>
-      <line class="crosshair" x1="100" y1="6" x2="100" y2="194"/>
-      <line class="crosshair" x1="6" y1="100" x2="194" y2="100"/>
-      <ellipse class="head-icon" cx="100" cy="100" rx="14" ry="17"/>
+      <circle class="ring audio-ring outer" cx="100" cy="100" r="92"/>
+      <circle class="ring audio-ring inner" cx="100" cy="100" r="56"/>
+      <ellipse class="head-icon" cx="100" cy="100" rx="14" ry="18"/>
       <polygon class="head-nose" points="100,90 96,100 104,100"/>
-      <circle id="trail" class="source-trail" cx="100" cy="30" r="12"/>
+      <circle id="trail" class="source-trail" cx="100" cy="30" r="14"/>
       <circle id="dot" class="source-dot" cx="100" cy="30" r="6"/>
     </svg>
-    <div class="cam-badge" id="camBadge" style="display:none;">
-      <img id="camPreviewImg" alt="Live camera preview" src="">
-    </div>
-    <div class="face-flag" id="faceFlag" style="display:none;">camera off</div>
   </div>
 
-  <button id="btnSpatializeTab" class="primary-cta" type="button">Spatialize this tab</button>
+  <div class="hero-info">
+    <div class="tab-chip" id="tabChip">
+      <img id="activeTabIcon" class="tab-favicon" alt="" src="">
+      <span class="tab-chip-title" id="activeTabTitle">Detecting active tab...</span>
+    </div>
 
-  <div class="status-line" role="status" aria-live="polite">
-    <span class="dot-led" id="led"></span>
-    <span class="status-msg" id="statusText">Ready — open any audio tab and spatialize.</span>
-    <button id="btnStatusAction" class="status-action" type="button" style="display:none;"></button>
+    <div class="status-line" role="status" aria-live="polite">
+      <span class="dot-led" id="led"></span>
+      <span class="status-msg" id="statusText">Idle</span>
+      <button id="btnStatusAction" class="status-action" type="button" hidden></button>
+    </div>
+
+    <div class="first-run-hint" id="firstRunHint" hidden>Use headphones for the full effect.</div>
+
+    <button id="btnSpatializeTab" class="cta-btn is-start" type="button">Start</button>
+
+    <div class="debug-readout" id="debugReadout" hidden>
+      X: <span id="xVal">0.0</span> Y: <span id="yVal">0.0</span> Z: <span id="zVal">-2.0</span>
+    </div>
   </div>
 </section>
 
@@ -98,7 +113,7 @@
         <button id="dim4d" class="seg-btn" type="button" role="radio" aria-checked="false" data-dim="4d">4D</button>
         <button id="dim8d" class="seg-btn active" type="button" role="radio" aria-checked="true" data-dim="8d">8D</button>
       </div>
-      <div class="helper-line" id="orbitHint">8D: Full sphere with elevation and depth</div>
+      <div class="hint-line-orbit" id="orbitHint">Full sphere: pan, height and depth.</div>
     </div>
 
     <div class="field">
@@ -107,20 +122,26 @@
     </div>
 
     <div class="field">
-      <label for="widthSlider">Width <span class="val" id="widthVal">3.0x</span></label>
+      <label for="widthSlider">Width <span class="val" id="widthVal">3x</span></label>
       <input type="range" id="widthSlider" min="1" max="10" step="0.5" value="3">
     </div>
 
     <div class="inline-row">
       <span class="row-label">Direction</span>
-      <button id="btnDirection" class="secondary-btn compact-btn" type="button">Clockwise</button>
+      <div class="dir-segmented" role="radiogroup" aria-label="Orbit direction">
+        <button id="dirCw" class="dir-btn active" type="button" role="radio" aria-checked="true" data-dir="1">Clockwise</button>
+        <button id="dirCcw" class="dir-btn" type="button" role="radio" aria-checked="false" data-dir="-1">Reverse</button>
+      </div>
     </div>
   </section>
 
   <!-- HEAD TAB -->
   <section class="tab-panel" id="panel-head" role="tabpanel" aria-labelledby="tab-head" hidden>
     <div class="inline-row">
-      <span class="row-label">Camera tracking</span>
+      <div class="head-status-group">
+        <span class="row-label">Camera</span>
+        <span class="face-chip" id="faceChip">Off</span>
+      </div>
       <button
         id="btnCameraSwitch"
         class="switch-btn"
@@ -129,18 +150,16 @@
         aria-checked="false"
         aria-label="Toggle camera head tracking"
       >
-        <span class="switch-label" id="cameraSwitchLabel">Off</span>
         <span class="switch-track"><span class="switch-thumb"></span></span>
       </button>
     </div>
 
     <div class="inline-row">
-      <button id="btnCalibrate" class="secondary-btn flex-btn" type="button" disabled>Calibrate</button>
-      <button id="btnRecenter" class="secondary-btn flex-btn" type="button" disabled>Recenter</button>
+      <button id="btnCalibrate" class="ghost-btn flex-btn" type="button" disabled>Calibrate</button>
+      <button id="btnRecenter" class="ghost-btn flex-btn" type="button" disabled>Recenter</button>
     </div>
 
-    <!-- 5-Step Guided Calibration Card -->
-    <div class="cal-card" id="calibrationCard" style="display:none;">
+    <div class="cal-card" id="calibrationCard" hidden>
       <div class="cal-header">
         <span class="cal-title" id="calStepTitle">Step 1/5 — Center</span>
         <div class="cal-dots" id="calDots" aria-hidden="true">
@@ -151,10 +170,10 @@
           <span class="cal-dot"></span>
         </div>
       </div>
-      <div class="helper-line" id="calInstruction">Look straight at your screen, then click Capture.</div>
+      <div class="hint-line-orbit" id="calInstruction">Look straight at your screen, then click Capture.</div>
       <div class="inline-row">
-        <button id="btnCalCapture" class="secondary-btn flex-btn active-teal" type="button">Capture</button>
-        <button id="btnCalCancel" class="secondary-btn compact-btn" type="button">Cancel</button>
+        <button id="btnCalCapture" class="ghost-btn flex-btn selected-outline" type="button">Capture</button>
+        <button id="btnCalCancel" class="ghost-btn" type="button">Cancel</button>
       </div>
     </div>
 
@@ -175,28 +194,33 @@
           <input type="range" id="deadZoneSlider" min="0" max="0.1" step="0.005" value="0.025">
         </div>
         <div class="inline-row">
-          <button id="btnInvertX" class="secondary-btn flex-btn toggle-chip" type="button" aria-pressed="false">Invert X</button>
-          <button id="btnInvertY" class="secondary-btn flex-btn toggle-chip" type="button" aria-pressed="false">Invert Y</button>
+          <button id="btnInvertX" class="ghost-btn flex-btn toggle-chip" type="button" aria-pressed="false">Invert X</button>
+          <button id="btnInvertY" class="ghost-btn flex-btn toggle-chip" type="button" aria-pressed="false">Invert Y</button>
         </div>
-        <button id="btnResetCal" class="secondary-btn full" type="button" disabled>Reset calibration</button>
+        <button id="btnResetCal" class="ghost-btn full" type="button" disabled>Reset calibration</button>
       </div>
     </details>
   </section>
 
   <!-- DRAG TAB -->
   <section class="tab-panel" id="panel-drag" role="tabpanel" aria-labelledby="tab-drag" hidden>
-    <div class="helper-line">Drag the teal dot on the sonar to place sound.</div>
+    <div class="hint-line-orbit">Drag the dot on the sonar to place sound.</div>
 
     <div class="field">
       <label for="heightSlider">Height <span class="val" id="heightVal">0.0</span></label>
       <input type="range" id="heightSlider" min="-4" max="4" step="0.2" value="0">
+    </div>
+
+    <div class="inline-row">
+      <span class="row-label">Position</span>
+      <button id="btnCenterDrag" class="ghost-btn" type="button">Center</button>
     </div>
   </section>
 
   <!-- SOUND TAB -->
   <section class="tab-panel" id="panel-sound" role="tabpanel" aria-labelledby="tab-sound" hidden>
     <div class="field">
-      <label for="spaceSlider">Space (reverb) <span class="val" id="spaceVal">60%</span></label>
+      <label for="spaceSlider">Space <span class="val" id="spaceVal">60%</span></label>
       <input type="range" id="spaceSlider" min="0" max="1" step="0.05" value="0.6">
     </div>
     <div class="field">
@@ -204,23 +228,42 @@
       <input type="range" id="depthSlider" min="0" max="1" step="0.05" value="0.8">
     </div>
     <div class="field">
-      <label for="brightnessSlider">Brightness <span class="val" id="brightnessVal">60%</span></label>
-      <input type="range" id="brightnessSlider" min="0" max="1" step="0.05" value="0.6">
-    </div>
-    <div class="field">
       <label for="volumeSlider">Output volume <span class="val" id="volumeVal">100%</span></label>
       <input type="range" id="volumeSlider" min="0" max="1.5" step="0.05" value="1">
     </div>
-    <button id="btnTestSound" class="secondary-btn full" type="button">Test sound</button>
+
+    <div class="inline-row">
+      <button id="btnTestSound" class="ghost-btn flex-btn" type="button">Test sound</button>
+    </div>
+
+    <details class="advanced-box">
+      <summary>Brightness &amp; tone</summary>
+      <div class="advanced-body">
+        <div class="field">
+          <label for="brightnessSlider">Brightness <span class="val" id="brightnessVal">60%</span></label>
+          <input type="range" id="brightnessSlider" min="0" max="1" step="0.05" value="0.6">
+        </div>
+      </div>
+    </details>
   </section>
 </main>
 
 <footer class="app-footer">
-  <div class="footer-actions">
-    <button id="btnHoldCompare" class="compare-btn" type="button">Hold to compare</button>
-    <button id="btnShortcuts" class="shortcuts-btn" type="button" title="Configure keyboard shortcuts (Alt+Shift+S / Alt+Shift+B)">Shortcuts</button>
+  <button id="btnHoldCompare" class="ghost-btn compare-btn" type="button">Hold to compare</button>
+
+  <div class="preset-menu-wrap">
+    <button
+      id="btnPresetDropdown"
+      class="ghost-btn preset-dropdown-btn"
+      type="button"
+      aria-haspopup="menu"
+      aria-expanded="false"
+    >
+      <span id="presetDropdownLabel">Presets</span>
+      <span class="chev" aria-hidden="true">&#9662;</span>
+    </button>
+    <div class="popover-menu preset-popover" id="presetPopover" role="menu" hidden></div>
   </div>
-  <div class="presets-row" id="presetsRow" role="group" aria-label="Spatial presets"></div>
 </footer>
 
 <script src="src/spatial-math.js"></script>

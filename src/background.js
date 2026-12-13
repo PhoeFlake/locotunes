@@ -29,12 +29,30 @@ let saveSettingsTimer = null;
 let state = {
   settings: { ...DEFAULT_SETTINGS, target: { ...DEFAULT_SETTINGS.target } },
   userPresets: [],
+  activePresetId: 'headphone-demo',
   headphonesHintDismissed: false,
   activeSource: null,
   testSoundActive: false,
   headTrackingActive: false,
+  headBackend: null,
   pendingCameraStart: false
 };
+
+try {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+} catch (_) {}
+
+chrome.runtime.onInstalled.addListener(() => {
+  try {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+  } catch (_) {}
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  try {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+  } catch (_) {}
+});
 
 function mergeSettings(base, diff) {
   if (!diff || typeof diff !== 'object') return base;
@@ -56,6 +74,7 @@ async function ensureHydrated() {
       const localData = await chrome.storage.local.get([
         'settings',
         'userPresets',
+        'activePresetId',
         'headphonesHintDismissed',
         'activeSource'
       ]);
@@ -65,6 +84,9 @@ async function ensureHydrated() {
         }
         if (Array.isArray(localData.userPresets)) {
           state.userPresets = localData.userPresets;
+        }
+        if (typeof localData.activePresetId === 'string' || localData.activePresetId === null) {
+          state.activePresetId = localData.activePresetId;
         }
         if (typeof localData.headphonesHintDismissed === 'boolean') {
           state.headphonesHintDismissed = localData.headphonesHintDismissed;
@@ -86,6 +108,7 @@ function persistRuntimeState() {
     .set({
       activeSource: state.activeSource,
       userPresets: state.userPresets,
+      activePresetId: state.activePresetId,
       headphonesHintDismissed: state.headphonesHintDismissed
     })
     .catch(() => {});
@@ -245,13 +268,12 @@ async function toggleTestSound() {
   return { ok: true, active: true };
 }
 
-async function startHeadTracking({ previewEnabled = false } = {}) {
+async function startHeadTracking() {
   await ensureOffscreenDocument();
   const res = await chrome.runtime.sendMessage({
     type: 'OFFSCREEN_START_HEAD_TRACKING',
     config: state.settings,
-    telemetryEnabled: Boolean(popupPort),
-    previewEnabled: Boolean(popupPort && previewEnabled)
+    telemetryEnabled: Boolean(popupPort)
   });
 
   if (!res || !res.ok) {
@@ -267,18 +289,20 @@ async function startHeadTracking({ previewEnabled = false } = {}) {
   }
 
   state.headTrackingActive = true;
+  state.headBackend = res.backend || 'webgl';
   state.pendingCameraStart = false;
-  notifyPopup({ type: 'HEAD_TRACKING_CHANGED', active: true });
-  return { ok: true, active: true };
+  notifyPopup({ type: 'HEAD_TRACKING_CHANGED', active: true, backend: state.headBackend });
+  return { ok: true, active: true, backend: state.headBackend };
 }
 
 async function stopHeadTracking() {
   state.headTrackingActive = false;
+  state.headBackend = null;
   state.pendingCameraStart = false;
   if (await hasOffscreenDocument()) {
     await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP_HEAD_TRACKING' }).catch(() => {});
   }
-  notifyPopup({ type: 'HEAD_TRACKING_CHANGED', active: false });
+  notifyPopup({ type: 'HEAD_TRACKING_CHANGED', active: false, backend: null });
   return { ok: true, active: false };
 }
 
@@ -354,11 +378,17 @@ async function spatializeActiveTab() {
     artwork: tab.favIconUrl || null,
     url: tab.url
   };
+  // First successful spatialize dismisses the first-run headphones hint
+  state.headphonesHintDismissed = true;
   persistRuntimeState();
   updateBadge();
   notifyPopup({ type: 'TEST_SOUND_CHANGED', active: false });
   notifyPopup({ type: 'ACTIVE_SOURCE_CHANGED', activeSource: state.activeSource });
-  return { ok: true, activeSource: state.activeSource };
+  return {
+    ok: true,
+    activeSource: state.activeSource,
+    headphonesHintDismissed: state.headphonesHintDismissed
+  };
 }
 
 chrome.commands.onCommand.addListener(async (command) => {
@@ -410,6 +440,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || !msg.type) return false;
 
   if (msg.type === 'OFFSCREEN_TELEMETRY') {
+    if (msg.payload && msg.payload.headState && msg.payload.headState.backend) {
+      state.headBackend = msg.payload.headState.backend;
+    }
     if (
       (state.activeSource && state.activeSource.type === 'tabCapture') ||
       state.testSoundActive ||
@@ -438,7 +471,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         state.pendingCameraStart = false;
         setTimeout(async () => {
           await applySettingsDiff({ mode: 'track' }, { broadcast: true });
-          await startHeadTracking({ previewEnabled: Boolean(popupPort) });
+          await startHeadTracking();
         }, 250);
       }
       notifyPopup({ type: 'CAMERA_PERMISSION_GRANTED' });
@@ -455,10 +488,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         ok: true,
         settings: state.settings,
         userPresets: state.userPresets,
+        activePresetId: state.activePresetId,
         headphonesHintDismissed: state.headphonesHintDismissed,
         activeSource: state.activeSource,
         testSoundActive: state.testSoundActive,
         headTrackingActive: state.headTrackingActive,
+        headBackend: state.headBackend,
         activeTab: formatTabInfo(activeTab)
       };
     }
@@ -477,7 +512,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
 
     if (msg.type === 'START_HEAD_TRACKING') {
-      return await startHeadTracking({ previewEnabled: Boolean(msg.previewEnabled) });
+      return await startHeadTracking();
     }
 
     if (msg.type === 'STOP_HEAD_TRACKING') {
@@ -487,15 +522,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === 'RECENTER_HEAD') {
       if (await hasOffscreenDocument()) {
         await chrome.runtime.sendMessage({ type: 'OFFSCREEN_RECENTER_HEAD' }).catch(() => {});
-      }
-      return { ok: true };
-    }
-
-    if (msg.type === 'SET_PREVIEW_ENABLED') {
-      if (await hasOffscreenDocument()) {
-        await chrome.runtime
-          .sendMessage({ type: 'OFFSCREEN_SET_PREVIEW', enabled: Boolean(msg.enabled) })
-          .catch(() => {});
       }
       return { ok: true };
     }
@@ -513,6 +539,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
     if (msg.type === 'UPDATE_CONFIG_DIFF' || msg.type === 'UPDATE_SPATIAL_CONFIG') {
       const diff = msg.diff || msg.config || {};
+      if (typeof msg.activePresetId !== 'undefined') {
+        state.activePresetId = msg.activePresetId;
+        persistRuntimeState();
+      }
       await applySettingsDiff(diff, { broadcast: false });
       return { ok: true };
     }
@@ -523,20 +553,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return { ok: false, error: 'Invalid preset.' };
       }
       state.userPresets = [...state.userPresets.filter((p) => p.id !== preset.id), preset];
+      state.activePresetId = preset.id;
       persistRuntimeState();
-      return { ok: true, userPresets: state.userPresets };
+      return { ok: true, userPresets: state.userPresets, activePresetId: state.activePresetId };
     }
 
     if (msg.type === 'DELETE_USER_PRESET') {
       state.userPresets = state.userPresets.filter((p) => p.id !== msg.id);
+      if (state.activePresetId === msg.id) state.activePresetId = null;
       persistRuntimeState();
-      return { ok: true, userPresets: state.userPresets };
-    }
-
-    if (msg.type === 'DISMISS_HEADPHONES_HINT') {
-      state.headphonesHintDismissed = true;
-      persistRuntimeState();
-      return { ok: true };
+      return { ok: true, userPresets: state.userPresets, activePresetId: state.activePresetId };
     }
 
     return { ok: false, error: 'Unknown message type.' };

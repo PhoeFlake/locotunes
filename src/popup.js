@@ -27,9 +27,9 @@
   ];
 
   const ORBIT_HINTS = {
-    '2d': '2D: Left/right sweep only',
-    '4d': '4D: Horizontal circle with depth breathing',
-    '8d': '8D: Full sphere with elevation and depth'
+    '2d': 'Left and right stereo sweep.',
+    '4d': 'Horizontal circle with breathing depth.',
+    '8d': 'Full sphere: pan, height and depth.'
   };
 
   const CALIBRATION_STEPS = [
@@ -42,7 +42,16 @@
 
   const TAB_ORDER = ['orbit', 'head', 'drag', 'sound'];
 
-  // Single source of truth
+  const urlParams = new URLSearchParams(location.search);
+  const isSidePanelView = urlParams.get('view') === 'sidepanel';
+  let debugEnabled = false;
+  try {
+    debugEnabled = urlParams.get('debug') === '1' || localStorage.getItem('locotunes_debug') === '1';
+  } catch (_) {}
+  if (isSidePanelView) {
+    document.body.classList.add('is-sidepanel');
+  }
+
   let settings = {
     enabled: true,
     mode: 'orbit',
@@ -66,13 +75,17 @@
 
   let activeTabName = 'orbit';
   let userPresets = [];
-  let activePresetId = null;
+  let activePresetId = 'headphone-demo';
+  let headphonesHintDismissed = false;
   let currentActiveTab = null;
   let activeSource = null;
   let testSoundActive = false;
   let headTrackingActive = false;
+  let headBackend = null;
+  let faceLocked = false;
   let remoteTelemetry = null;
   let compareSavedEnabled = null;
+  let errorState = null;
 
   // Calibration runtime state
   let calibrationStepIdx = -1;
@@ -88,23 +101,26 @@
   let lastTargetPushMs = 0;
 
   // DOM
-  const headphonesBanner = document.getElementById('headphonesBanner');
-  const btnDismissHint = document.getElementById('btnDismissHint');
   const btnMasterSwitch = document.getElementById('btnMasterSwitch');
-  const masterSwitchLabel = document.getElementById('masterSwitchLabel');
+  const btnHeaderMenu = document.getElementById('btnHeaderMenu');
+  const headerMenu = document.getElementById('headerMenu');
+  const menuShortcuts = document.getElementById('menuShortcuts');
+  const menuSidePanel = document.getElementById('menuSidePanel');
 
   const activeTabIcon = document.getElementById('activeTabIcon');
   const activeTabTitle = document.getElementById('activeTabTitle');
   const sonarWrap = document.getElementById('sonarWrap');
   const dot = document.getElementById('dot');
   const trail = document.getElementById('trail');
-  const camBadge = document.getElementById('camBadge');
-  const camPreviewImg = document.getElementById('camPreviewImg');
-  const faceFlag = document.getElementById('faceFlag');
   const btnSpatializeTab = document.getElementById('btnSpatializeTab');
   const led = document.getElementById('led');
   const statusText = document.getElementById('statusText');
   const btnStatusAction = document.getElementById('btnStatusAction');
+  const firstRunHint = document.getElementById('firstRunHint');
+  const debugReadout = document.getElementById('debugReadout');
+  const xValEl = document.getElementById('xVal');
+  const yValEl = document.getElementById('yVal');
+  const zValEl = document.getElementById('zVal');
 
   const tabIndicator = document.getElementById('tabIndicator');
   const navTabs = Array.from(document.querySelectorAll('.nav-tab'));
@@ -127,11 +143,11 @@
   const speedVal = document.getElementById('speedVal');
   const widthSlider = document.getElementById('widthSlider');
   const widthVal = document.getElementById('widthVal');
-  const btnDirection = document.getElementById('btnDirection');
+  const dirButtons = Array.from(document.querySelectorAll('[data-dir]'));
 
-  // Head + Calibration
+  // Head
+  const faceChip = document.getElementById('faceChip');
   const btnCameraSwitch = document.getElementById('btnCameraSwitch');
-  const cameraSwitchLabel = document.getElementById('cameraSwitchLabel');
   const btnCalibrate = document.getElementById('btnCalibrate');
   const btnRecenter = document.getElementById('btnRecenter');
   const calibrationCard = document.getElementById('calibrationCard');
@@ -153,22 +169,38 @@
   // Drag
   const heightSlider = document.getElementById('heightSlider');
   const heightVal = document.getElementById('heightVal');
+  const btnCenterDrag = document.getElementById('btnCenterDrag');
 
   // Sound
   const spaceSlider = document.getElementById('spaceSlider');
   const spaceVal = document.getElementById('spaceVal');
   const depthSlider = document.getElementById('depthSlider');
   const depthVal = document.getElementById('depthVal');
-  const brightnessSlider = document.getElementById('brightnessSlider');
-  const brightnessVal = document.getElementById('brightnessVal');
   const volumeSlider = document.getElementById('volumeSlider');
   const volumeVal = document.getElementById('volumeVal');
+  const brightnessSlider = document.getElementById('brightnessSlider');
+  const brightnessVal = document.getElementById('brightnessVal');
   const btnTestSound = document.getElementById('btnTestSound');
 
   // Footer
   const btnHoldCompare = document.getElementById('btnHoldCompare');
-  const btnShortcuts = document.getElementById('btnShortcuts');
-  const presetsRow = document.getElementById('presetsRow');
+  const btnPresetDropdown = document.getElementById('btnPresetDropdown');
+  const presetDropdownLabel = document.getElementById('presetDropdownLabel');
+  const presetPopover = document.getElementById('presetPopover');
+
+  debugReadout.hidden = !debugEnabled;
+  if (isSidePanelView) {
+    menuSidePanel.hidden = true;
+  }
+
+  function updateRangeFill(slider) {
+    if (!slider) return;
+    const min = parseFloat(slider.min) || 0;
+    const max = parseFloat(slider.max) || 100;
+    const val = parseFloat(slider.value) || 0;
+    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+    slider.style.setProperty('--pct', `${Math.max(0, Math.min(100, pct))}%`);
+  }
 
   // Port messaging
   let port = null;
@@ -190,64 +222,118 @@
       renderHero();
     } else if (msg.type === 'ACTIVE_SOURCE_CHANGED') {
       activeSource = msg.activeSource;
+      if (activeSource) {
+        errorState = null;
+        headphonesHintDismissed = true;
+      }
       if (!activeSource && !testSoundActive && !headTrackingActive) remoteTelemetry = null;
       renderHero();
     } else if (msg.type === 'TEST_SOUND_CHANGED') {
       testSoundActive = Boolean(msg.active);
+      if (testSoundActive) errorState = null;
       if (!testSoundActive && !activeSource && !headTrackingActive) remoteTelemetry = null;
       renderSoundButton();
       renderHero();
     } else if (msg.type === 'HEAD_TRACKING_CHANGED') {
       headTrackingActive = Boolean(msg.active);
-      if (!headTrackingActive) cancelCalibration();
+      headBackend = msg.backend || null;
+      if (!headTrackingActive) {
+        faceLocked = false;
+        cancelCalibration();
+      } else {
+        errorState = null;
+      }
       renderSettings();
+      renderStatus();
     } else if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
       settings = { ...settings, ...msg.settings, target: { ...settings.target, ...(msg.settings.target || {}) } };
       renderSettings();
+      renderStatus();
     } else if (msg.type === 'REMOTE_TELEMETRY') {
       remoteTelemetry = msg.payload || null;
       if (remoteTelemetry) {
         if (typeof remoteTelemetry.testSoundActive === 'boolean' && remoteTelemetry.testSoundActive !== testSoundActive) {
           testSoundActive = remoteTelemetry.testSoundActive;
           renderSoundButton();
+          renderStatus();
         }
         if (remoteTelemetry.headState) {
           const hs = remoteTelemetry.headState;
-          if (hs.camReady !== headTrackingActive) {
+          let changed = false;
+          if (Boolean(hs.camReady) !== headTrackingActive) {
             headTrackingActive = Boolean(hs.camReady);
-            renderSettings();
+            changed = true;
           }
-          if (hs.previewDataUrl) {
-            camPreviewImg.src = hs.previewDataUrl;
+          if (hs.backend && hs.backend !== headBackend) {
+            headBackend = hs.backend;
+            changed = true;
           }
-          if (hs.camReady) {
-            setFaceFlag(hs.faceLocked ? 'locked' : 'no face', hs.faceLocked ? 'ok' : 'bad');
-            if (hs.faceLocked && Number.isFinite(hs.rawYaw) && Number.isFinite(hs.rawPitch)) {
-              recentHeadFrames.push({ yaw: hs.rawYaw, pitch: hs.rawPitch });
-              if (recentHeadFrames.length > 8) recentHeadFrames.shift();
-            }
+          if (Boolean(hs.faceLocked) !== faceLocked) {
+            faceLocked = Boolean(hs.faceLocked);
+            changed = true;
+          }
+          if (hs.camReady && hs.faceLocked && Number.isFinite(hs.rawYaw) && Number.isFinite(hs.rawPitch)) {
+            recentHeadFrames.push({ yaw: hs.rawYaw, pitch: hs.rawPitch });
+            if (recentHeadFrames.length > 8) recentHeadFrames.shift();
+          }
+          if (changed) {
+            renderHeadStatus();
+            renderStatus();
           }
         }
       }
     }
   }
 
-  function setStatus(msg, state, actionLabel, actionCb) {
-    statusText.textContent = msg;
-    led.className = 'dot-led' + (state ? ' ' + state : '');
-    if (actionLabel && typeof actionCb === 'function') {
-      btnStatusAction.textContent = actionLabel;
-      btnStatusAction.onclick = actionCb;
-      btnStatusAction.style.display = 'inline-block';
-    } else {
-      btnStatusAction.style.display = 'none';
-      btnStatusAction.onclick = null;
-    }
+  function clearError() {
+    errorState = null;
   }
 
-  function setFaceFlag(msg, state) {
-    faceFlag.textContent = msg;
-    faceFlag.className = 'face-flag' + (state ? ' ' + state : '');
+  function setError(message, actionLabel, actionCb) {
+    errorState = { message, actionLabel, actionCb };
+    renderStatus();
+  }
+
+  function renderStatus() {
+    if (errorState) {
+      statusText.textContent = errorState.message;
+      led.className = 'dot-led bad';
+      if (errorState.actionLabel && typeof errorState.actionCb === 'function') {
+        btnStatusAction.textContent = errorState.actionLabel;
+        btnStatusAction.onclick = errorState.actionCb;
+        btnStatusAction.hidden = false;
+      } else {
+        btnStatusAction.hidden = true;
+        btnStatusAction.onclick = null;
+      }
+      return;
+    }
+
+    btnStatusAction.hidden = true;
+    btnStatusAction.onclick = null;
+
+    if (activeSource && activeSource.type === 'tabCapture') {
+      const title = activeSource.title || 'Tab';
+      statusText.textContent = settings.enabled ? `Spatializing "${title}"` : `Bypassed "${title}"`;
+      led.className = settings.enabled ? 'dot-led ok' : 'dot-led';
+      return;
+    }
+
+    if (testSoundActive) {
+      statusText.textContent = settings.enabled ? 'Test sound' : 'Test sound (Bypassed)';
+      led.className = settings.enabled ? 'dot-led ok' : 'dot-led';
+      return;
+    }
+
+    if (headTrackingActive) {
+      statusText.textContent =
+        headBackend === 'cpu' ? 'Camera tracking (CPU fallback)' : 'Camera tracking';
+      led.className = 'dot-led ok';
+      return;
+    }
+
+    statusText.textContent = 'Idle';
+    led.className = 'dot-led';
   }
 
   function patchSettings(diff, options = {}) {
@@ -262,18 +348,40 @@
     if (clearPreset) activePresetId = null;
 
     renderSettings();
+    renderStatus();
 
     const now = performance.now();
     if (!immediate && now - lastTargetPushMs < 33) return;
     lastTargetPushMs = now;
 
-    chrome.runtime.sendMessage({ type: 'UPDATE_CONFIG_DIFF', diff }).catch(() => {});
+    chrome.runtime
+      .sendMessage({
+        type: 'UPDATE_CONFIG_DIFF',
+        diff,
+        activePresetId: clearPreset ? null : activePresetId
+      })
+      .catch(() => {});
+  }
+
+  function renderHeadStatus() {
+    btnCameraSwitch.setAttribute('aria-checked', String(headTrackingActive));
+    btnCalibrate.disabled = !headTrackingActive;
+    btnRecenter.disabled = !headTrackingActive;
+
+    if (!headTrackingActive) {
+      faceChip.textContent = 'Off';
+      faceChip.className = 'face-chip';
+    } else if (faceLocked) {
+      faceChip.textContent = 'Face locked';
+      faceChip.className = 'face-chip ok';
+    } else {
+      faceChip.textContent = 'No face';
+      faceChip.className = 'face-chip bad';
+    }
   }
 
   function renderSettings() {
-    const enabled = Boolean(settings.enabled);
-    btnMasterSwitch.setAttribute('aria-checked', String(enabled));
-    masterSwitchLabel.textContent = enabled ? 'On' : 'Off';
+    btnMasterSwitch.setAttribute('aria-checked', String(Boolean(settings.enabled)));
 
     Object.entries(modeDots).forEach(([modeKey, dotEl]) => {
       if (dotEl) dotEl.classList.toggle('active', settings.mode === modeKey);
@@ -289,42 +397,60 @@
 
     speedSlider.value = String(settings.speed);
     speedVal.textContent = Number(settings.speed).toFixed(1) + 'x';
-    widthSlider.value = String(settings.width);
-    widthVal.textContent = Number(settings.width).toFixed(1) + 'x';
-    btnDirection.textContent = settings.direction === -1 ? 'Counter-clockwise' : 'Clockwise';
+    updateRangeFill(speedSlider);
 
-    btnCameraSwitch.setAttribute('aria-checked', String(headTrackingActive));
-    cameraSwitchLabel.textContent = headTrackingActive ? 'On' : 'Off';
-    camBadge.style.display = headTrackingActive ? 'block' : 'none';
-    faceFlag.style.display = headTrackingActive ? 'block' : 'none';
-    btnCalibrate.disabled = !headTrackingActive;
-    btnRecenter.disabled = !headTrackingActive;
+    widthSlider.value = String(settings.width);
+    widthVal.textContent = Number(settings.width) + 'x';
+    updateRangeFill(widthSlider);
+
+    const dirVal = settings.direction === -1 ? -1 : 1;
+    dirButtons.forEach((btn) => {
+      const isActive = parseInt(btn.dataset.dir, 10) === dirVal;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-checked', String(isActive));
+    });
+
+    renderHeadStatus();
 
     const isCalibrated = Boolean(settings.calibration && Number.isFinite(settings.calibration.leftSpan));
     btnCalibrate.textContent = isCalibrated ? 'Calibrated ✓' : 'Calibrate';
-    btnCalibrate.classList.toggle('active-teal', isCalibrated);
+    btnCalibrate.classList.toggle('selected-outline', isCalibrated);
     btnResetCal.disabled = !isCalibrated;
 
     sensSlider.value = String(settings.sensitivity);
     sensVal.textContent = Number(settings.sensitivity).toFixed(1) + 'x';
+    updateRangeFill(sensSlider);
+
     smoothingSlider.value = String(settings.headSmoothing);
     smoothingVal.textContent = Number(settings.headSmoothing).toFixed(2);
+    updateRangeFill(smoothingSlider);
+
     deadZoneSlider.value = String(settings.headDeadZone);
     deadZoneVal.textContent = Number(settings.headDeadZone).toFixed(3);
+    updateRangeFill(deadZoneSlider);
+
     btnInvertX.setAttribute('aria-pressed', String(Boolean(settings.invertX)));
     btnInvertY.setAttribute('aria-pressed', String(Boolean(settings.invertY)));
 
     heightSlider.value = String(settings.dragHeight);
     heightVal.textContent = Number(settings.dragHeight).toFixed(1);
+    updateRangeFill(heightSlider);
 
     spaceSlider.value = String(settings.space);
     spaceVal.textContent = Math.round(settings.space * 100) + '%';
+    updateRangeFill(spaceSlider);
+
     depthSlider.value = String(settings.depth);
     depthVal.textContent = Math.round(settings.depth * 100) + '%';
-    brightnessSlider.value = String(settings.brightness);
-    brightnessVal.textContent = Math.round(settings.brightness * 100) + '%';
+    updateRangeFill(depthSlider);
+
     volumeSlider.value = String(settings.volume);
     volumeVal.textContent = Math.round(settings.volume * 100) + '%';
+    updateRangeFill(volumeSlider);
+
+    brightnessSlider.value = String(settings.brightness);
+    brightnessVal.textContent = Math.round(settings.brightness * 100) + '%';
+    updateRangeFill(brightnessSlider);
 
     renderCalibrationCard();
     renderPresets();
@@ -332,11 +458,11 @@
 
   function renderCalibrationCard() {
     if (calibrationStepIdx < 0 || calibrationStepIdx >= CALIBRATION_STEPS.length || !headTrackingActive) {
-      calibrationCard.style.display = 'none';
+      calibrationCard.hidden = true;
       return;
     }
     const step = CALIBRATION_STEPS[calibrationStepIdx];
-    calibrationCard.style.display = 'flex';
+    calibrationCard.hidden = false;
     calStepTitle.textContent = step.title;
     calInstruction.textContent = step.hint;
     calDots.forEach((dotEl, i) => {
@@ -350,8 +476,8 @@
     if (!headTrackingActive) return;
     calibrationStepIdx = 0;
     calibrationSamples = {};
+    clearError();
     renderCalibrationCard();
-    setStatus('Calibration started — follow the 5 steps.', null);
   }
 
   function cancelCalibration() {
@@ -365,10 +491,11 @@
     if (calibrationStepIdx < 0 || !headTrackingActive) return;
     const hs = remoteTelemetry && remoteTelemetry.headState;
     if ((!hs || !hs.faceLocked) && recentHeadFrames.length === 0) {
-      setStatus('Center your face in the camera first.', 'bad');
+      setError('Center face in camera first');
       return;
     }
 
+    clearError();
     let avgYaw = hs && Number.isFinite(hs.rawYaw) ? hs.rawYaw : 0;
     let avgPitch = hs && Number.isFinite(hs.rawPitch) ? hs.rawPitch : 0;
     if (recentHeadFrames.length > 0) {
@@ -388,7 +515,6 @@
       calibrationStepIdx = -1;
       calibrationSamples = {};
       patchSettings({ calibration: profile });
-      setStatus('Head tracking calibrated.', 'ok');
     }
   }
 
@@ -412,11 +538,16 @@
 
     if (isAnyCapturing) {
       btnSpatializeTab.textContent = 'Stop';
-      btnSpatializeTab.classList.add('stopping');
+      btnSpatializeTab.classList.remove('is-start');
+      btnSpatializeTab.classList.add('is-stop');
     } else {
-      btnSpatializeTab.textContent = 'Spatialize this tab';
-      btnSpatializeTab.classList.remove('stopping');
+      btnSpatializeTab.textContent = 'Start';
+      btnSpatializeTab.classList.remove('is-stop');
+      btnSpatializeTab.classList.add('is-start');
     }
+
+    firstRunHint.hidden = Boolean(headphonesHintDismissed);
+    renderStatus();
   }
 
   function renderSoundButton() {
@@ -430,21 +561,25 @@
   }
 
   function renderPresets() {
-    presetsRow.innerHTML = '';
-
     const allPresets = [...BUILTIN_PRESETS, ...userPresets];
+    const current = allPresets.find((p) => p.id === activePresetId);
+    presetDropdownLabel.textContent = current ? current.name : 'Presets';
+
+    presetPopover.innerHTML = '';
+
     allPresets.forEach((preset) => {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'preset-chip' + (activePresetId === preset.id ? ' active' : '');
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'menu-item' + (activePresetId === preset.id ? ' active' : '');
+      item.setAttribute('role', 'menuitem');
 
       const label = document.createElement('span');
       label.textContent = preset.name;
-      chip.appendChild(label);
+      item.appendChild(label);
 
       if (!BUILTIN_PRESETS.some((b) => b.id === preset.id)) {
         const del = document.createElement('span');
-        del.className = 'preset-del';
+        del.className = 'menu-del';
         del.textContent = '×';
         del.setAttribute('aria-label', `Delete ${preset.name}`);
         del.addEventListener('click', async (e) => {
@@ -452,15 +587,16 @@
           const res = await chrome.runtime.sendMessage({ type: 'DELETE_USER_PRESET', id: preset.id });
           if (res && res.ok) {
             userPresets = res.userPresets || [];
-            if (activePresetId === preset.id) activePresetId = null;
+            if (typeof res.activePresetId !== 'undefined') activePresetId = res.activePresetId;
             renderPresets();
           }
         });
-        chip.appendChild(del);
+        item.appendChild(del);
       }
 
-      chip.addEventListener('click', () => {
+      item.addEventListener('click', () => {
         activePresetId = preset.id;
+        closeMenus();
         const v = preset.values || {};
         const nextMode = v.mode || settings.mode;
         patchSettings(v, { clearPreset: false });
@@ -468,17 +604,18 @@
         if (activeTabName !== 'sound') {
           selectTab(targetTab, { syncMode: false });
         }
-        setStatus(`Applied preset: ${preset.name}`, 'ok');
       });
 
-      presetsRow.appendChild(chip);
+      presetPopover.appendChild(item);
     });
 
-    const saveChip = document.createElement('button');
-    saveChip.type = 'button';
-    saveChip.className = 'preset-chip save';
-    saveChip.textContent = 'Save current';
-    saveChip.addEventListener('click', async () => {
+    const saveItem = document.createElement('button');
+    saveItem.type = 'button';
+    saveItem.className = 'menu-item save-item';
+    saveItem.setAttribute('role', 'menuitem');
+    saveItem.textContent = 'Save current';
+    saveItem.addEventListener('click', async () => {
+      closeMenus();
       const num = userPresets.length + 1;
       const preset = {
         id: 'user-' + Date.now(),
@@ -499,11 +636,66 @@
         userPresets = res.userPresets || [];
         activePresetId = preset.id;
         renderPresets();
-        setStatus(`Saved preset: ${preset.name}`, 'ok');
       }
     });
-    presetsRow.appendChild(saveChip);
+    presetPopover.appendChild(saveItem);
   }
+
+  // ---------- MENUS & POPOVERS ----------
+  function closeMenus() {
+    headerMenu.hidden = true;
+    btnHeaderMenu.setAttribute('aria-expanded', 'false');
+    presetPopover.hidden = true;
+    btnPresetDropdown.setAttribute('aria-expanded', 'false');
+  }
+
+  btnHeaderMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opening = headerMenu.hidden;
+    closeMenus();
+    headerMenu.hidden = !opening;
+    btnHeaderMenu.setAttribute('aria-expanded', String(opening));
+  });
+
+  btnPresetDropdown.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opening = presetPopover.hidden;
+    closeMenus();
+    presetPopover.hidden = !opening;
+    btnPresetDropdown.setAttribute('aria-expanded', String(opening));
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!headerMenu.hidden && !headerMenu.contains(e.target) && e.target !== btnHeaderMenu) {
+      closeMenus();
+    }
+    if (!presetPopover.hidden && !presetPopover.contains(e.target) && e.target !== btnPresetDropdown) {
+      closeMenus();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenus();
+  });
+
+  menuShortcuts.addEventListener('click', () => {
+    closeMenus();
+    chrome.runtime.sendMessage({ type: 'OPEN_SHORTCUTS_PAGE' }).catch(() => {});
+  });
+
+  menuSidePanel.addEventListener('click', () => {
+    closeMenus();
+    if (chrome.sidePanel && chrome.windows && chrome.windows.getCurrent) {
+      chrome.windows.getCurrent((win) => {
+        if (win && win.id !== undefined) {
+          chrome.sidePanel
+            .open({ windowId: win.id })
+            .then(() => window.close())
+            .catch(() => {});
+        }
+      });
+    }
+  });
 
   // ---------- TAB BAR ----------
   function selectTab(tabName, options = {}) {
@@ -526,10 +718,6 @@
       panel.classList.toggle('active', show);
       panel.hidden = !show;
     });
-
-    chrome.runtime
-      .sendMessage({ type: 'SET_PREVIEW_ENABLED', enabled: tabName === 'head' })
-      .catch(() => {});
 
     if (syncMode) {
       if (tabName === 'orbit' && settings.mode !== 'orbit') {
@@ -563,101 +751,93 @@
     });
   });
 
-  // ---------- EVENTS ----------
-  btnDismissHint.addEventListener('click', () => {
-    headphonesBanner.style.display = 'none';
-    chrome.runtime.sendMessage({ type: 'DISMISS_HEADPHONES_HINT' }).catch(() => {});
-  });
-
+  // ---------- CONTROLS ----------
   btnMasterSwitch.addEventListener('click', () => {
-    const nextEnabled = !settings.enabled;
-    patchSettings({ enabled: nextEnabled }, { clearPreset: false });
-    setStatus(nextEnabled ? 'Spatial audio active.' : 'Spatial audio bypassed.', nextEnabled ? 'ok' : null);
+    clearError();
+    patchSettings({ enabled: !settings.enabled }, { clearPreset: false });
   });
 
   btnSpatializeTab.addEventListener('click', async () => {
     const isCapturing = Boolean(activeSource && activeSource.type === 'tabCapture');
     if (isCapturing) {
+      clearError();
       await chrome.runtime.sendMessage({ type: 'STOP_ACTIVE_SOURCE' });
-      setStatus('Stopped tab spatialization.', null);
       return;
     }
 
-    setStatus('Capturing active tab audio...', null);
+    clearError();
+    statusText.textContent = 'Starting capture...';
     const res = await chrome.runtime.sendMessage({ type: 'SPATIALIZE_ACTIVE_TAB' });
     if (!res || !res.ok) {
-      setStatus((res && res.error) || 'Could not spatialize tab.', 'bad', 'Retry', () => btnSpatializeTab.click());
+      setError((res && res.error) || 'Capture failed', 'Retry', () => btnSpatializeTab.click());
       return;
     }
     activeSource = res.activeSource;
+    if (res.headphonesHintDismissed) headphonesHintDismissed = true;
     renderHero();
-    setStatus(`Spatializing: ${activeSource.title}`, 'ok');
   });
 
   // Orbit
   dimButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      patchSettings({ orbitType: btn.dataset.dim });
-    });
+    btn.addEventListener('click', () => patchSettings({ orbitType: btn.dataset.dim }));
   });
   speedSlider.addEventListener('input', () => patchSettings({ speed: parseFloat(speedSlider.value) }));
   widthSlider.addEventListener('input', () => patchSettings({ width: parseFloat(widthSlider.value) }));
-  btnDirection.addEventListener('click', () => {
-    patchSettings({ direction: settings.direction === -1 ? 1 : -1 });
+  dirButtons.forEach((btn) => {
+    btn.addEventListener('click', () => patchSettings({ direction: parseInt(btn.dataset.dir, 10) }));
   });
 
-  // Head + Offscreen camera control
+  // Head
   async function startCameraFlow() {
-    setStatus('Checking camera permission...', null);
+    clearError();
+    statusText.textContent = 'Starting camera...';
 
     if (navigator.permissions && navigator.permissions.query) {
       try {
         const perm = await navigator.permissions.query({ name: 'camera' });
         if (perm.state === 'denied') {
-          setStatus('Camera blocked in Chrome settings.', 'bad', 'Retry', startCameraFlow);
+          setError('Camera blocked in settings', 'Retry', startCameraFlow);
           return;
         }
         if (perm.state === 'prompt') {
-          setStatus('Allow camera access in the opened tab.', null);
+          setError('Camera access needed', 'Allow', () => {
+            chrome.runtime.sendMessage({ type: 'OPEN_CAMERA_PERMISSION' }).catch(() => {});
+          });
           chrome.runtime.sendMessage({ type: 'OPEN_CAMERA_PERMISSION' }).catch(() => {});
           return;
         }
       } catch (_) {}
     }
 
-    setStatus('Starting offscreen head tracking...', null);
-    const res = await chrome.runtime.sendMessage({
-      type: 'START_HEAD_TRACKING',
-      previewEnabled: activeTabName === 'head'
-    });
-
+    const res = await chrome.runtime.sendMessage({ type: 'START_HEAD_TRACKING' });
     if (!res || !res.ok) {
       if (res && res.needsPermission) {
-        setStatus('Camera permission required.', 'bad', 'Allow', () => {
+        setError('Camera permission required', 'Allow', () => {
           chrome.runtime.sendMessage({ type: 'OPEN_CAMERA_PERMISSION' }).catch(() => {});
         });
         chrome.runtime.sendMessage({ type: 'OPEN_CAMERA_PERMISSION' }).catch(() => {});
       } else {
-        setStatus((res && res.error) || 'Camera start failed.', 'bad', 'Retry', startCameraFlow);
+        setError((res && res.error) || 'Camera start failed', 'Retry', startCameraFlow);
       }
       return;
     }
 
     headTrackingActive = true;
+    headBackend = res.backend || 'webgl';
     renderSettings();
-    setStatus(
-      settings.calibration ? 'Head tracking active (calibrated).' : 'Head tracking active — try Calibrate.',
-      'ok'
-    );
+    renderStatus();
   }
 
   btnCameraSwitch.addEventListener('click', async () => {
     if (headTrackingActive) {
       cancelCalibration();
+      clearError();
       await chrome.runtime.sendMessage({ type: 'STOP_HEAD_TRACKING' }).catch(() => {});
       headTrackingActive = false;
+      headBackend = null;
+      faceLocked = false;
       renderSettings();
-      setStatus('Camera stopped.', null);
+      renderStatus();
     } else {
       startCameraFlow();
     }
@@ -669,12 +849,9 @@
   btnResetCal.addEventListener('click', () => {
     cancelCalibration();
     patchSettings({ calibration: null });
-    setStatus('Calibration reset.', null);
   });
-
   btnRecenter.addEventListener('click', () => {
     chrome.runtime.sendMessage({ type: 'RECENTER_HEAD' }).catch(() => {});
-    setStatus('Head tracking recentered.', 'ok');
   });
 
   sensSlider.addEventListener('input', () => patchSettings({ sensitivity: parseFloat(sensSlider.value) }));
@@ -692,31 +869,37 @@
     });
   });
 
+  btnCenterDrag.addEventListener('click', () => {
+    patchSettings({
+      dragHeight: 0,
+      target: { x: 0, y: 0, z: -2 }
+    });
+  });
+
   // Sound
   spaceSlider.addEventListener('input', () => patchSettings({ space: parseFloat(spaceSlider.value) }));
   depthSlider.addEventListener('input', () => patchSettings({ depth: parseFloat(depthSlider.value) }));
-  brightnessSlider.addEventListener('input', () => patchSettings({ brightness: parseFloat(brightnessSlider.value) }));
   volumeSlider.addEventListener('input', () => patchSettings({ volume: parseFloat(volumeSlider.value) }));
+  brightnessSlider.addEventListener('input', () => patchSettings({ brightness: parseFloat(brightnessSlider.value) }));
   btnTestSound.addEventListener('click', async () => {
+    clearError();
     const res = await chrome.runtime.sendMessage({ type: 'TOGGLE_TEST_SOUND' });
     if (!res || !res.ok) {
-      setStatus((res && res.error) || 'Failed to toggle test sound.', 'bad');
+      setError((res && res.error) || 'Test sound failed');
       return;
     }
     testSoundActive = Boolean(res.active);
     renderSoundButton();
     renderHero();
-    setStatus(testSoundActive ? 'Playing pink noise test loop.' : 'Test sound stopped.', testSoundActive ? 'ok' : null);
   });
 
-  // Footer
+  // Footer: Hold to compare
   function beginCompare() {
     if (compareSavedEnabled !== null) return;
     compareSavedEnabled = settings.enabled;
     btnHoldCompare.classList.add('comparing');
     if (settings.enabled) {
       patchSettings({ enabled: false }, { clearPreset: false });
-      setStatus('Comparing bypassed stereo...', null);
     }
   }
 
@@ -727,7 +910,6 @@
     btnHoldCompare.classList.remove('comparing');
     if (settings.enabled !== restore) {
       patchSettings({ enabled: restore }, { clearPreset: false });
-      setStatus(restore ? 'Spatial audio restored.' : 'Spatial audio bypassed.', restore ? 'ok' : null);
     }
   }
 
@@ -745,10 +927,6 @@
     if (e.key === ' ' || e.key === 'Enter') endCompare();
   });
   window.addEventListener('blur', endCompare);
-
-  btnShortcuts.addEventListener('click', () => {
-    chrome.runtime.sendMessage({ type: 'OPEN_SHORTCUTS_PAGE' }).catch(() => {});
-  });
 
   // ---------- SONAR DRAG ----------
   function handleManualPoint(clientX, clientY) {
@@ -831,6 +1009,12 @@
   requestAnimationFrame(renderLoop);
 
   function updateSonarDot(x, y, z) {
+    if (debugEnabled) {
+      xValEl.textContent = x.toFixed(1);
+      yValEl.textContent = y.toFixed(1);
+      zValEl.textContent = z.toFixed(1);
+    }
+
     const mapScale = 14;
     let cx = 100 + x * mapScale;
     let cy = 100 + z * mapScale;
@@ -864,11 +1048,13 @@
           };
         }
         if (Array.isArray(res.userPresets)) userPresets = res.userPresets;
-        headphonesBanner.style.display = res.headphonesHintDismissed ? 'none' : 'flex';
+        if (typeof res.activePresetId !== 'undefined') activePresetId = res.activePresetId;
+        headphonesHintDismissed = Boolean(res.headphonesHintDismissed);
         currentActiveTab = res.activeTab || null;
         activeSource = res.activeSource || null;
         testSoundActive = Boolean(res.testSoundActive);
         headTrackingActive = Boolean(res.headTrackingActive);
+        headBackend = res.headBackend || null;
 
         const initialTab =
           settings.mode === 'track' ? 'head' : settings.mode === 'manual' ? 'drag' : 'orbit';

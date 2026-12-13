@@ -3,8 +3,6 @@
 
   const MathLib = globalThis.LocoSpatialMath;
   const headVideo = document.getElementById('headVideo');
-  const previewCanvas = document.getElementById('previewCanvas');
-  const previewCtx = previewCanvas ? previewCanvas.getContext('2d') : null;
 
   // Audio state
   let captureStream = null;
@@ -31,6 +29,7 @@
   let camStream = null;
   let camReady = false;
   let modelsReady = false;
+  let tfBackend = null;
   let faceLocked = false;
   let rawYaw = 0;
   let rawPitch = 0;
@@ -39,9 +38,6 @@
   let filteredHead = { yaw: 0, pitch: 0 };
   let headLoopTimer = null;
   let detectBusy = false;
-  let previewEnabled = false;
-  let lastPreviewMs = 0;
-  let latestPreviewUrl = null;
 
   // Shared loop & telemetry state
   let loopInterval = null;
@@ -327,19 +323,33 @@
   }
 
   async function loadFaceModels() {
-    if (modelsReady) return;
+    if (modelsReady) return tfBackend;
     if (faceapi.tf && typeof faceapi.tf.setBackend === 'function') {
+      let webglOk = false;
       try {
         await faceapi.tf.setBackend('webgl');
+        await faceapi.tf.ready();
+        webglOk = faceapi.tf.getBackend() === 'webgl';
       } catch (_) {
-        await faceapi.tf.setBackend('cpu');
+        webglOk = false;
       }
-      await faceapi.tf.ready();
+
+      if (!webglOk) {
+        await faceapi.tf.setBackend('cpu');
+        await faceapi.tf.ready();
+        tfBackend = 'cpu';
+      } else {
+        tfBackend = 'webgl';
+      }
+    } else {
+      tfBackend = 'cpu';
     }
+
     const modelPath = new URL(chrome.runtime.getURL('models')).pathname;
     await faceapi.nets.tinyFaceDetector.loadFromUri(modelPath);
     await faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelPath);
     modelsReady = true;
+    return tfBackend;
   }
 
   function stopHeadTracking() {
@@ -360,7 +370,6 @@
     camReady = false;
     faceLocked = false;
     filteredHead = { yaw: 0, pitch: 0 };
-    latestPreviewUrl = null;
 
     if (!captureStream && !testSoundActive && loopInterval) {
       clearInterval(loopInterval);
@@ -430,12 +439,11 @@
     }, 50);
   }
 
-  async function startHeadTracking(incomingConfig, shouldStreamTelemetry, shouldPreview) {
+  async function startHeadTracking(incomingConfig, shouldStreamTelemetry) {
     if (incomingConfig) {
       config = { ...config, ...incomingConfig };
     }
     if (typeof shouldStreamTelemetry === 'boolean') telemetryEnabled = shouldStreamTelemetry;
-    if (typeof shouldPreview === 'boolean') previewEnabled = shouldPreview;
 
     if (config.calibration && Number.isFinite(config.calibration.centerYaw)) {
       baselineYaw = config.calibration.centerYaw;
@@ -461,32 +469,13 @@
 
     startHeadDetectionLoop();
     startLoop();
+    return tfBackend;
   }
 
   function recenterHead() {
     baselineYaw = rawYaw;
     baselinePitch = rawPitch;
     filteredHead = { yaw: 0, pitch: 0 };
-  }
-
-  function maybeCapturePreview(now) {
-    if (!telemetryEnabled || !previewEnabled || !camReady || !previewCtx) {
-      latestPreviewUrl = null;
-      return;
-    }
-    if (!headVideo || headVideo.readyState < 2 || headVideo.videoWidth <= 0) return;
-    if (now - lastPreviewMs < 120) return;
-    lastPreviewMs = now;
-    try {
-      previewCtx.save();
-      previewCtx.translate(previewCanvas.width, 0);
-      previewCtx.scale(-1, 1);
-      previewCtx.drawImage(headVideo, 0, 0, previewCanvas.width, previewCanvas.height);
-      previewCtx.restore();
-      latestPreviewUrl = previewCanvas.toDataURL('image/jpeg', 0.55);
-    } catch (_) {
-      latestPreviewUrl = null;
-    }
   }
 
   function startLoop() {
@@ -526,7 +515,6 @@
           analyser.getByteFrequencyData(fftData);
           fft = Array.from(fftData);
         }
-        maybeCapturePreview(now);
         chrome.runtime
           .sendMessage({
             type: 'OFFSCREEN_TELEMETRY',
@@ -540,7 +528,7 @@
                 faceLocked,
                 rawYaw,
                 rawPitch,
-                previewDataUrl: latestPreviewUrl
+                backend: tfBackend
               }
             }
           })
@@ -680,8 +668,8 @@
     }
 
     if (msg.type === 'OFFSCREEN_START_HEAD_TRACKING') {
-      startHeadTracking(msg.config, msg.telemetryEnabled, msg.previewEnabled)
-        .then(() => sendResponse({ ok: true, camReady }))
+      startHeadTracking(msg.config, msg.telemetryEnabled)
+        .then((backend) => sendResponse({ ok: true, camReady, backend }))
         .catch((err) => {
           const name = err && err.name ? err.name : '';
           const message = err && err.message ? err.message : String(err);
@@ -706,13 +694,6 @@
       return false;
     }
 
-    if (msg.type === 'OFFSCREEN_SET_PREVIEW') {
-      previewEnabled = Boolean(msg.enabled);
-      if (!previewEnabled) latestPreviewUrl = null;
-      sendResponse({ ok: true });
-      return false;
-    }
-
     if (msg.type === 'OFFSCREEN_UPDATE_CONFIG' || msg.type === 'OFFSCREEN_UPDATE_CONFIG_DIFF') {
       applyConfigUpdate(msg.diff || msg.config);
       sendResponse({ ok: true });
@@ -721,10 +702,6 @@
 
     if (msg.type === 'OFFSCREEN_SET_TELEMETRY') {
       telemetryEnabled = Boolean(msg.enabled);
-      if (!telemetryEnabled) {
-        previewEnabled = false;
-        latestPreviewUrl = null;
-      }
       sendResponse({ ok: true });
       return false;
     }
