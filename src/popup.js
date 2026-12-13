@@ -49,6 +49,7 @@
     debugEnabled = urlParams.get('debug') === '1' || localStorage.getItem('locotunes_debug') === '1';
   } catch (_) {}
   if (isSidePanelView) {
+    document.documentElement.classList.add('is-sidepanel');
     document.body.classList.add('is-sidepanel');
   }
 
