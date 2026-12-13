@@ -1,16 +1,19 @@
 :root {
-  --void: #0a0e17;
-  --surface: #121826;
-  --surface-2: #161d2d;
-  --ghost: rgba(255, 255, 255, 0.06);
-  --ghost-hover: rgba(255, 255, 255, 0.1);
-  --ring: #253042;
-  --signal: #45e8c4;
-  --signal-soft: rgba(69, 232, 196, 0.16);
-  --alert: #ff7a59;
-  --text-hi: #eaf0f5;
-  --text-mid: #b4c0d0;
-  --text-mute: #8e9cb2;
+  --void: #0d0b21;
+  --surface: rgba(18, 17, 58, 0.72);
+  --surface-2: #1f1c59;
+  --ghost: rgba(249, 205, 190, 0.08);
+  --ghost-hover: rgba(249, 205, 190, 0.14);
+  --ring: rgba(182, 86, 144, 0.34);
+  --signal: #e47b89;
+  --signal-glow: #f9cdbe;
+  --signal-soft: rgba(228, 123, 137, 0.18);
+  --signal-grad: linear-gradient(135deg, #b65690 0%, #e47b89 55%, #f9cdbe 100%);
+  --slider-grad: linear-gradient(90deg, #6e3289 0%, #b65690 45%, #e47b89 80%, #f9cdbe 100%);
+  --alert: #ff7a7a;
+  --text-hi: #f9eff2;
+  --text-mid: #cec4de;
+  --text-mute: #9d94b8;
   --audio-level: 0;
 }
 
@@ -38,7 +41,7 @@ body.is-sidepanel {
 }
 
 body {
-  background: var(--void);
+  background: linear-gradient(180deg, #0d0b21 0%, #0d0e3e 42%, #1d154c 78%, #2c1847 100%);
   color: var(--text-hi);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 12px;
@@ -75,7 +78,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.2em;
-  color: var(--signal);
+  color: var(--signal-glow);
 }
 
 .header-actions {
@@ -115,11 +118,11 @@ body {
 }
 
 .switch-btn[aria-checked="true"] .switch-track {
-  background: var(--signal);
+  background: var(--signal-grad);
 }
 
 .switch-btn[aria-checked="true"] .switch-thumb {
-  background: #06231b;
+  background: #140a24;
   transform: translateX(16px);
 }
 
@@ -155,7 +158,7 @@ body {
   background: var(--surface-2);
   border-radius: 10px;
   padding: 4px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 12px 30px rgba(8, 5, 22, 0.72);
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -199,12 +202,12 @@ body {
 }
 
 .menu-item.active {
-  color: var(--signal);
+  color: var(--signal-glow);
   font-weight: 600;
 }
 
 .menu-item.save-item {
-  color: var(--signal);
+  color: var(--signal-glow);
   font-weight: 600;
 }
 
@@ -266,7 +269,7 @@ svg.sonar {
 
 .audio-ring.outer {
   transform: scale(calc(1 + var(--audio-level) * 0.04));
-  stroke: color-mix(in srgb, var(--signal) calc(12% + var(--audio-level) * 42%), var(--ring));
+  stroke: color-mix(in srgb, var(--signal-glow) calc(14% + var(--audio-level) * 44%), var(--ring));
 }
 
 .audio-ring.inner {
@@ -284,13 +287,13 @@ svg.sonar {
 }
 
 .source-dot {
-  fill: var(--signal);
+  fill: var(--signal-glow);
   filter: drop-shadow(0 0 8px var(--signal));
 }
 
 .source-trail {
   fill: var(--signal);
-  opacity: 0.16;
+  opacity: 0.22;
 }
 
 .hero-info {
@@ -341,7 +344,7 @@ svg.sonar {
 }
 
 .dot-led.ok {
-  background: var(--signal);
+  background: var(--signal-glow);
   box-shadow: 0 0 6px var(--signal);
 }
 
@@ -364,7 +367,7 @@ svg.sonar {
 .status-action {
   border: none;
   background: transparent;
-  color: var(--signal);
+  color: var(--signal-glow);
   font-family: inherit;
   font-size: 11px;
   font-weight: 600;
@@ -394,16 +397,16 @@ svg.sonar {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: filter 150ms ease, background-color 150ms ease, color 150ms ease;
 }
 
 .cta-btn.is-start {
-  background: var(--signal);
-  color: #06231b;
+  background: var(--signal-grad);
+  color: #140a24;
 }
 
 .cta-btn.is-start:hover:not(:disabled) {
-  background: #5ff0d2;
+  filter: brightness(1.08);
 }
 
 .cta-btn.is-stop {
@@ -446,7 +449,7 @@ svg.sonar {
   left: 0;
   width: 25%;
   height: 2px;
-  background: var(--signal);
+  background: var(--signal-grad);
   transform: translateX(0%);
   transition: transform 150ms ease;
 }
@@ -479,7 +482,7 @@ svg.sonar {
 }
 
 .mode-dot.active {
-  background: var(--signal);
+  background: var(--signal-glow);
   box-shadow: 0 0 6px var(--signal);
 }
 
@@ -533,7 +536,7 @@ svg.sonar {
 .seg-btn.active {
   background: var(--surface-2);
   border-color: var(--signal);
-  color: var(--signal);
+  color: var(--signal-glow);
 }
 
 .hint-line-orbit {
@@ -559,23 +562,19 @@ svg.sonar {
 .field label span.val {
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 600;
-  color: var(--signal);
+  color: var(--signal-glow);
 }
 
-/* Custom filled range slider */
+/* Custom sunset-gradient filled range slider */
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
   height: 4px;
   border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    var(--signal) 0%,
-    var(--signal) var(--pct, 50%),
-    var(--ring) var(--pct, 50%),
-    var(--ring) 100%
-  );
+  background:
+    var(--slider-grad) 0 0 / var(--pct, 50%) 100% no-repeat,
+    var(--ring);
   outline: none;
   cursor: pointer;
   margin: 6px 0;
@@ -587,7 +586,7 @@ input[type="range"]::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--signal);
+  background: var(--signal-glow);
   border: 2px solid var(--void);
   cursor: pointer;
 }
@@ -630,7 +629,7 @@ input[type="range"]::-webkit-slider-thumb {
 .dir-btn.active {
   background: var(--surface-2);
   border-color: var(--signal);
-  color: var(--signal);
+  color: var(--signal-glow);
 }
 
 .ghost-btn {
@@ -666,7 +665,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .ghost-btn.selected-outline {
   border: 1px solid var(--signal);
-  color: var(--signal);
+  color: var(--signal-glow);
 }
 
 .ghost-btn.active-alt {
@@ -675,7 +674,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .toggle-chip[aria-pressed="true"] {
   border: 1px solid var(--signal);
-  color: var(--signal);
+  color: var(--signal-glow);
 }
 
 .head-status-group {
@@ -694,7 +693,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .face-chip.ok {
-  color: var(--signal);
+  color: var(--signal-glow);
   background: var(--signal-soft);
 }
 
@@ -726,7 +725,7 @@ input[type="range"]::-webkit-slider-thumb {
 .cal-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--signal);
+  color: var(--signal-glow);
 }
 
 .cal-dots {
@@ -746,7 +745,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .cal-dot.active {
-  background: var(--text-hi);
+  background: var(--signal-glow);
 }
 
 /* Collapsible Advanced */
@@ -833,7 +832,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 :focus-visible {
-  outline: 2px solid var(--signal);
+  outline: 2px solid var(--signal-glow);
   outline-offset: 2px;
 }
 

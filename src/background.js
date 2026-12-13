@@ -134,15 +134,15 @@ function updateBadge() {
         ? String(state.settings.orbitType || '8d').toUpperCase()
         : 'ON';
     chrome.action.setBadgeText({ text: label }).catch(() => {});
-    chrome.action.setBadgeBackgroundColor({ color: '#45e8c4' }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ color: '#e47b89' }).catch(() => {});
     if (chrome.action.setBadgeTextColor) {
-      chrome.action.setBadgeTextColor({ color: '#06231b' }).catch(() => {});
+      chrome.action.setBadgeTextColor({ color: '#140a24' }).catch(() => {});
     }
   } else {
     chrome.action.setBadgeText({ text: 'OFF' }).catch(() => {});
-    chrome.action.setBadgeBackgroundColor({ color: '#475569' }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ color: '#3b3260' }).catch(() => {});
     if (chrome.action.setBadgeTextColor) {
-      chrome.action.setBadgeTextColor({ color: '#eaf0f5' }).catch(() => {});
+      chrome.action.setBadgeTextColor({ color: '#f9eff2' }).catch(() => {});
     }
   }
 }

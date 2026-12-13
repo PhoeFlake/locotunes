@@ -6,20 +6,21 @@
   <title>LocoTunes — Camera Access</title>
   <style>
     :root {
-      --void: #0a0e17;
-      --panel: #121826;
-      --panel-2: #161d2d;
-      --ring: #2a3547;
-      --signal: #45e8c4;
-      --alert: #ff7a59;
-      --text-hi: #eaf0f5;
-      --text-mid: #a9b4c4;
+      --void: #0d0b21;
+      --panel: #12113a;
+      --panel-2: #1f1c59;
+      --ring: rgba(182, 86, 144, 0.36);
+      --signal: #e47b89;
+      --signal-glow: #f9cdbe;
+      --alert: #ff7a7a;
+      --text-hi: #f9eff2;
+      --text-mid: #cec4de;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
-      background: radial-gradient(ellipse at 50% -10%, #0f1626 0%, var(--void) 55%), var(--void);
+      background: linear-gradient(180deg, #0d0b21 0%, #0d0e3e 42%, #2b1d75 78%, #6e3289 100%);
       color: var(--text-hi);
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       display: flex;
@@ -81,13 +82,13 @@
       font-size: 13px;
       padding: 10px 16px;
       border-radius: 9px;
-      border: 1px solid var(--signal);
-      background: var(--signal);
-      color: #06231b;
+      border: none;
+      background: linear-gradient(135deg, #b65690 0%, #e47b89 55%, #f9cdbe 100%);
+      color: #140a24;
       cursor: pointer;
     }
     button:hover {
-      background: #5ff0d2;
+      filter: brightness(1.08);
     }
   </style>
 </head>

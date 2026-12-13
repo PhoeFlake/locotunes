@@ -11,8 +11,18 @@
 <header class="app-header">
   <div class="brand">
     <svg class="brand-logo" viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="9.5" fill="none" stroke="#45e8c4" stroke-width="1.8"/>
-      <circle cx="15.5" cy="8.5" r="2.5" fill="#45e8c4"/>
+      <defs>
+        <linearGradient id="locoGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#0e1158"/>
+          <stop offset="45%" stop-color="#6e3289"/>
+          <stop offset="78%" stop-color="#e47b89"/>
+          <stop offset="100%" stop-color="#f9cdbe"/>
+        </linearGradient>
+      </defs>
+      <circle cx="12" cy="12" r="10.5" fill="url(#locoGrad)" stroke="#b65690" stroke-width="0.9"/>
+      <circle cx="12" cy="12" r="6.5" fill="none" stroke="#f9cdbe" stroke-opacity="0.45" stroke-width="1"/>
+      <circle cx="12" cy="12" r="1.5" fill="#f9eff2"/>
+      <circle cx="16.5" cy="7.5" r="2.2" fill="#f9cdbe"/>
     </svg>
     <span class="eyebrow">LOCOTUNES</span>
   </div>
