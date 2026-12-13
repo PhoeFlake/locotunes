@@ -282,7 +282,9 @@
             changed = true;
           }
           if (hs.camReady && hs.faceLocked && Number.isFinite(hs.rawYaw) && Number.isFinite(hs.rawPitch)) {
-            recentHeadFrames.push({ yaw: hs.rawYaw, pitch: hs.rawPitch });
+            const nowMs = performance.now();
+            recentHeadFrames.push({ yaw: hs.rawYaw, pitch: hs.rawPitch, ts: nowMs });
+            recentHeadFrames = recentHeadFrames.filter((f) => nowMs - f.ts <= 1500);
             if (recentHeadFrames.length > 8) recentHeadFrames.shift();
           }
           if (changed) {
@@ -506,14 +508,16 @@
   function captureCalibrationStep() {
     if (!isCalibrating()) return;
     const hs = remoteTelemetry && remoteTelemetry.headState;
+    const nowMs = performance.now();
+    const freshFrames = recentHeadFrames.filter((f) => nowMs - f.ts <= 1500);
 
     let sample = null;
     if (calibrationDragPose) {
       sample = { yaw: calibrationDragPose.yaw, pitch: calibrationDragPose.pitch };
-    } else if (recentHeadFrames.length > 0) {
+    } else if (freshFrames.length > 0) {
       sample = {
-        yaw: recentHeadFrames.reduce((acc, f) => acc + f.yaw, 0) / recentHeadFrames.length,
-        pitch: recentHeadFrames.reduce((acc, f) => acc + f.pitch, 0) / recentHeadFrames.length
+        yaw: freshFrames.reduce((acc, f) => acc + f.yaw, 0) / freshFrames.length,
+        pitch: freshFrames.reduce((acc, f) => acc + f.pitch, 0) / freshFrames.length
       };
     } else if (hs && hs.faceLocked && Number.isFinite(hs.rawYaw) && Number.isFinite(hs.rawPitch)) {
       sample = { yaw: hs.rawYaw, pitch: hs.rawPitch };
@@ -529,6 +533,9 @@
 
     const step = CALIBRATION_STEPS[calibrationStepIdx];
     calibrationSamples[step.key] = sample;
+    if (step.key === 'center') {
+      chrome.runtime.sendMessage({ type: 'RECENTER_HEAD' }).catch(() => {});
+    }
     calibrationDragPose = null;
     recentHeadFrames = [];
 
@@ -965,12 +972,21 @@
     const nx = Math.max(-1, Math.min(1, (clientX - cx) / r));
     const ny = Math.max(-1, Math.min(1, -(clientY - cy) / r));
 
+    const centerYaw = calibrationSamples.center ? calibrationSamples.center.yaw : 0;
+    const centerPitch = calibrationSamples.center ? calibrationSamples.center.pitch : 0;
+    const yawDir = calibrationSamples.left
+      ? Math.sign(centerYaw - calibrationSamples.left.yaw) || 1
+      : 1;
+    const pitchDir = calibrationSamples.up
+      ? Math.sign(calibrationSamples.up.pitch - centerPitch) || 1
+      : 1;
+
     calibrationDragPose = {
-      yaw: nx * 0.22,
-      pitch: ny * 0.16,
-      x: nx * 4,
-      y: ny * 3,
-      z: -ny * 4
+      yaw: centerYaw + nx * yawDir * 0.22,
+      pitch: centerPitch + ny * pitchDir * 0.22,
+      x: nx * 6,
+      y: ny * 6,
+      z: -2
     };
     clearError();
     renderStatus();
@@ -1034,6 +1050,31 @@
       smX = calibrationDragPose.x;
       smY = calibrationDragPose.y;
       smZ = calibrationDragPose.z;
+    } else if (
+      isCalibrating() &&
+      !calibrationDragPose &&
+      remoteTelemetry &&
+      remoteTelemetry.headState &&
+      remoteTelemetry.headState.faceLocked &&
+      calibrationSamples.center
+    ) {
+      const hs = remoteTelemetry.headState;
+      const signX = settings.invertX ? 1 : -1;
+      const signY = settings.invertY ? -1 : 1;
+      const sens = Number.isFinite(settings.sensitivity) ? settings.sensitivity : 3;
+      const rawDx = Number.isFinite(hs.rawYaw) ? hs.rawYaw - calibrationSamples.center.yaw : 0;
+      const rawDy = Number.isFinite(hs.rawPitch) ? hs.rawPitch - calibrationSamples.center.pitch : 0;
+      const liveTarget = {
+        x: Math.max(-6, Math.min(6, signX * rawDx * sens * 5)),
+        y: Math.max(-6, Math.min(6, signY * rawDy * sens * 5)),
+        z: -2
+      };
+      const next = MathLib
+        ? MathLib.smoothPosition({ x: smX, y: smY, z: smZ }, liveTarget, dt)
+        : liveTarget;
+      smX = next.x;
+      smY = next.y;
+      smZ = next.z;
     } else if (remoteDriven) {
       smX = remoteTelemetry.position.x;
       smY = remoteTelemetry.position.y;
@@ -1078,7 +1119,7 @@
 
     const mapScale = 14;
     let cx = 100 + x * mapScale;
-    let cy = 100 + z * mapScale;
+    let cy = settings.mode === 'track' ? 100 - y * mapScale : 100 + z * mapScale;
     cx = Math.max(10, Math.min(190, cx));
     cy = Math.max(10, Math.min(190, cy));
 
@@ -1087,7 +1128,10 @@
     trail.setAttribute('cx', cx);
     trail.setAttribute('cy', cy);
 
-    const dotSize = Math.max(3, Math.min(13, 6 - z * 0.9));
+    const dotSize =
+      settings.mode === 'track'
+        ? Math.max(4.5, Math.min(10.5, 7 + y * 0.35))
+        : Math.max(3, Math.min(13, 6 - z * 0.9));
     dot.setAttribute('r', dotSize);
     trail.setAttribute('r', dotSize * 2);
 

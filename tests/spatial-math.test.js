@@ -46,12 +46,88 @@ const calNormal = math.computeCalibrationProfile({
   up: { yaw: 0.02, pitch: 0.15 },
   down: { yaw: 0.02, pitch: -0.15 }
 });
+assert.strictEqual(calNormal.version, 2);
 assert.strictEqual(calNormal.yawSign, 1);
 assert.strictEqual(calNormal.pitchSign, 1);
 assert(Math.abs(calNormal.leftSpan - 0.2) < 1e-6);
 assert(Math.abs(calNormal.rightSpan - 0.2) < 1e-6);
 assert(Math.abs(calNormal.upSpan - 0.2) < 1e-6);
 assert(Math.abs(calNormal.downSpan - 0.1) < 1e-6);
+
+// When down sample fails to register (near 0 or wrong sign), mirror valid opposite upSpan
+const calMirrorDown = math.computeCalibrationProfile({
+  center: { yaw: 0, pitch: 0.01 },
+  left: { yaw: -0.2, pitch: 0.01 },
+  right: { yaw: 0.2, pitch: 0.01 },
+  up: { yaw: 0, pitch: 0.23 },
+  down: { yaw: 0, pitch: 0.02 }
+});
+assert.strictEqual(calMirrorDown.version, 2);
+assert.strictEqual(calMirrorDown.pitchSign, 1);
+assert(Math.abs(calMirrorDown.upSpan - 0.22) < 1e-6);
+assert(Math.abs(calMirrorDown.downSpan - 0.22) < 1e-6);
+
+// --- 3D landmark pose estimation across extreme upward/downward pitch, yaw, and roll ---
+function project3DFace(pitchDeg, yawDeg, rollDeg) {
+  const pitch = (pitchDeg * Math.PI) / 180;
+  const yaw = (yawDeg * Math.PI) / 180;
+  const roll = (rollDeg * Math.PI) / 180;
+  const proj = (p) => {
+    const y1 = p.y * Math.cos(pitch) - p.z * Math.sin(pitch);
+    const z1 = p.y * Math.sin(pitch) + p.z * Math.cos(pitch);
+    const x2 = p.x * Math.cos(yaw) + z1 * Math.sin(yaw);
+    const x3 = x2 * Math.cos(roll) - y1 * Math.sin(roll);
+    const y3 = x2 * Math.sin(roll) + y1 * Math.cos(roll);
+    return { x: 160 + x3 * 80, y: 120 + y3 * 80 };
+  };
+  const nosePts = [0, 1, 2, 3, 4].map((i) =>
+    proj({ x: 0, y: 0.18 + i * 0.1, z: i === 3 ? 0.48 : 0.22 })
+  );
+  const mouthPts = new Array(7).fill(null).map((_, i) =>
+    proj({ x: -0.35 + (i / 6) * 0.7, y: 0.92, z: 0.05 })
+  );
+  return {
+    leftEye: [proj({ x: -0.5, y: 0, z: 0 })],
+    rightEye: [proj({ x: 0.5, y: 0, z: 0 })],
+    nose: nosePts,
+    mouth: mouthPts
+  };
+}
+
+const pitchAngles = [35, 20, 0, -15, -30, -40];
+const pitchPoses = pitchAngles.map((deg) =>
+  math.estimateHeadPoseFromLandmarks(project3DFace(deg, 0, 0))
+);
+for (let i = 1; i < pitchPoses.length; i++) {
+  assert(
+    pitchPoses[i].rawPitch < pitchPoses[i - 1].rawPitch,
+    `Expected rawPitch to decrease monotonically (${pitchAngles[i]}deg vs ${pitchAngles[i - 1]}deg)`
+  );
+}
+const centerPitchPose = pitchPoses[2];
+const down30Pose = pitchPoses[4];
+const down40Pose = pitchPoses[5];
+assert(
+  centerPitchPose.rawPitch - down30Pose.rawPitch > 0.18,
+  `Expected strong downward pitch delta (>0.18), got ${centerPitchPose.rawPitch - down30Pose.rawPitch}`
+);
+assert(
+  down40Pose.rawPitch < down30Pose.rawPitch,
+  'Expected no pitch reversal past -30deg downward tilt'
+);
+
+// Roll invariance at +-20 deg roll
+const rollPlus = math.estimateHeadPoseFromLandmarks(project3DFace(-25, 0, 20));
+const rollMinus = math.estimateHeadPoseFromLandmarks(project3DFace(-25, 0, -20));
+const rollZero = math.estimateHeadPoseFromLandmarks(project3DFace(-25, 0, 0));
+assert(Math.abs(rollPlus.rawPitch - rollZero.rawPitch) < 1e-6);
+assert(Math.abs(rollMinus.rawPitch - rollZero.rawPitch) < 1e-6);
+
+// Yaw monotonicity
+const yawLeft = math.estimateHeadPoseFromLandmarks(project3DFace(0, -25, 0));
+const yawCenter = math.estimateHeadPoseFromLandmarks(project3DFace(0, 0, 0));
+const yawRight = math.estimateHeadPoseFromLandmarks(project3DFace(0, 25, 0));
+assert(yawLeft.rawYaw < yawCenter.rawYaw && yawCenter.rawYaw < yawRight.rawYaw);
 
 // Mirrored camera polarity flips yawSign automatically
 const calMirrored = math.computeCalibrationProfile({

@@ -82,6 +82,9 @@ async function ensureHydrated() {
       if (localData) {
         if (localData.settings) {
           state.settings = mergeSettings(state.settings, localData.settings);
+          if (state.settings.calibration && state.settings.calibration.version !== 2) {
+            state.settings.calibration = null;
+          }
         }
         if (Array.isArray(localData.userPresets)) {
           state.userPresets = localData.userPresets;

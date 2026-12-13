@@ -36,6 +36,7 @@
   let rawPitch = 0;
   let baselineYaw = 0;
   let baselinePitch = 0;
+  let hasBaseline = false;
   let filteredHead = { yaw: 0, pitch: 0 };
   let headLoopTimer = null;
   let detectBusy = false;
@@ -380,6 +381,7 @@
     }
     camReady = false;
     faceLocked = false;
+    hasBaseline = false;
     filteredHead = { yaw: 0, pitch: 0 };
 
     if (!captureStream && !testSoundActive && loopInterval) {
@@ -396,31 +398,57 @@
 
       detectBusy = true;
       try {
-        const det = await faceapi
+        let det = await faceapi
           .detectSingleFace(
             headVideo,
-            new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.35 })
+            new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.25 })
           )
           .withFaceLandmarks(true);
+
+        if (!det) {
+          det = await faceapi
+            .detectSingleFace(
+              headVideo,
+              new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.16 })
+            )
+            .withFaceLandmarks(true);
+        }
 
         if (det) {
           faceLocked = true;
           const lm = det.landmarks;
-          const leftEye = avgPoint(lm.getLeftEye());
-          const rightEye = avgPoint(lm.getRightEye());
-          const nose = avgPoint(lm.getNose());
+          if (MathLib && typeof MathLib.estimateHeadPoseFromLandmarks === 'function') {
+            const pose = MathLib.estimateHeadPoseFromLandmarks({
+              leftEye: lm.getLeftEye(),
+              rightEye: lm.getRightEye(),
+              nose: lm.getNose(),
+              mouth: lm.getMouth()
+            });
+            rawYaw = pose.rawYaw;
+            rawPitch = pose.rawPitch;
+          } else {
+            const leftEye = avgPoint(lm.getLeftEye());
+            const rightEye = avgPoint(lm.getRightEye());
+            const nose = avgPoint(lm.getNose());
 
-          const eyeMid = { x: (leftEye.x + rightEye.x) / 2, y: (leftEye.y + rightEye.y) / 2 };
-          const eyeDx = rightEye.x - leftEye.x;
-          const eyeDy = rightEye.y - leftEye.y;
-          const eyeDist = Math.hypot(eyeDx, eyeDy) || 1;
-          const noseDx = nose.x - eyeMid.x;
-          const noseDy = nose.y - eyeMid.y;
+            const eyeMid = { x: (leftEye.x + rightEye.x) / 2, y: (leftEye.y + rightEye.y) / 2 };
+            const eyeDx = rightEye.x - leftEye.x;
+            const eyeDy = rightEye.y - leftEye.y;
+            const eyeDist = Math.hypot(eyeDx, eyeDy) || 1;
+            const noseDx = nose.x - eyeMid.x;
+            const noseDy = nose.y - eyeMid.y;
 
-          rawYaw = (noseDx * eyeDx + noseDy * eyeDy) / (eyeDist * eyeDist);
-          const perpDx = -eyeDy;
-          const perpDy = eyeDx;
-          rawPitch = (noseDx * perpDx + noseDy * perpDy) / (eyeDist * eyeDist);
+            rawYaw = (noseDx * eyeDx + noseDy * eyeDy) / (eyeDist * eyeDist);
+            const perpDx = -eyeDy;
+            const perpDy = eyeDx;
+            rawPitch = -(noseDx * perpDx + noseDy * perpDy) / (eyeDist * eyeDist);
+          }
+
+          if (!hasBaseline) {
+            baselineYaw = rawYaw;
+            baselinePitch = rawPitch;
+            hasBaseline = true;
+          }
 
           if (config.mode === 'track' && MathLib) {
             const filtered = MathLib.applyHeadTrackingFilter(
@@ -459,6 +487,7 @@
     if (config.calibration && Number.isFinite(config.calibration.centerYaw)) {
       baselineYaw = config.calibration.centerYaw;
       baselinePitch = config.calibration.centerPitch;
+      hasBaseline = true;
     }
 
     if (!camReady) {
@@ -486,6 +515,7 @@
   function recenterHead() {
     baselineYaw = rawYaw;
     baselinePitch = rawPitch;
+    hasBaseline = true;
     filteredHead = { yaw: 0, pitch: 0 };
   }
 
@@ -632,6 +662,12 @@
     if (partial.calibration && Number.isFinite(partial.calibration.centerYaw)) {
       baselineYaw = partial.calibration.centerYaw;
       baselinePitch = partial.calibration.centerPitch;
+      hasBaseline = true;
+      filteredHead = { yaw: 0, pitch: 0 };
+    } else if (partial.calibration === null) {
+      baselineYaw = rawYaw;
+      baselinePitch = rawPitch;
+      hasBaseline = faceLocked;
       filteredHead = { yaw: 0, pitch: 0 };
     }
     applyGains();

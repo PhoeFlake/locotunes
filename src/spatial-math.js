@@ -14,6 +14,71 @@
     return Math.sign(delta) * (abs - dz);
   }
 
+  function avgPoints(points) {
+    if (!Array.isArray(points) || points.length === 0) return { x: 0, y: 0 };
+    let x = 0;
+    let y = 0;
+    for (let i = 0; i < points.length; i++) {
+      x += points[i].x;
+      y += points[i].y;
+    }
+    return { x: x / points.length, y: y / points.length };
+  }
+
+  /**
+   * Estimates roll-invariant rawYaw and rawPitch from facial landmarks.
+   * Uses the nose-to-mouth vertical ratio so downward tilt does not saturate or reverse.
+   */
+  function estimateHeadPoseFromLandmarks(landmarks) {
+    const lm = landmarks || {};
+    const leftEyeCenter = avgPoints(lm.leftEye);
+    const rightEyeCenter = avgPoints(lm.rightEye);
+    const eyeMid = {
+      x: (leftEyeCenter.x + rightEyeCenter.x) / 2,
+      y: (leftEyeCenter.y + rightEyeCenter.y) / 2
+    };
+
+    const eyeDx = rightEyeCenter.x - leftEyeCenter.x;
+    const eyeDy = rightEyeCenter.y - leftEyeCenter.y;
+    const eyeDist = Math.hypot(eyeDx, eyeDy) || 1;
+    const eyeUx = eyeDx / eyeDist;
+    const eyeUy = eyeDy / eyeDist;
+    const perpUx = -eyeDy / eyeDist;
+    const perpUy = eyeDx / eyeDist;
+
+    const noseTip = Array.isArray(lm.nose) && lm.nose.length >= 4 ? lm.nose[3] : avgPoints(lm.nose);
+    const noseDx = noseTip.x - eyeMid.x;
+    const noseDy = noseTip.y - eyeMid.y;
+
+    const rawYaw = (noseDx * eyeUx + noseDy * eyeUy) / eyeDist;
+    const noseAlongDown = noseDx * perpUx + noseDy * perpUy;
+
+    let mouthAnchor = null;
+    if (Array.isArray(lm.mouth) && lm.mouth.length >= 7) {
+      mouthAnchor = {
+        x: (lm.mouth[0].x + lm.mouth[6].x) / 2,
+        y: (lm.mouth[0].y + lm.mouth[6].y) / 2
+      };
+    } else if (Array.isArray(lm.mouth) && lm.mouth.length > 0) {
+      mouthAnchor = avgPoints(lm.mouth);
+    }
+
+    let rawPitch;
+    if (mouthAnchor) {
+      const mouthAlongDown =
+        (mouthAnchor.x - eyeMid.x) * perpUx + (mouthAnchor.y - eyeMid.y) * perpUy;
+      const faceHeight = Math.max(mouthAlongDown, eyeDist * 0.35);
+      rawPitch = 0.55 - noseAlongDown / faceHeight;
+    } else {
+      rawPitch = 0.45 - noseAlongDown / eyeDist;
+    }
+
+    return {
+      rawYaw: Number.isFinite(rawYaw) ? rawYaw : 0,
+      rawPitch: Number.isFinite(rawPitch) ? rawPitch : 0
+    };
+  }
+
   /**
    * Builds a 5-point head tracking calibration profile from { center, left, right, up, down }.
    * Auto-detects camera polarity and normalizes asymmetric left/right/up/down travel spans.
@@ -25,8 +90,8 @@
 
     const leftYaw = s.left && Number.isFinite(s.left.yaw) ? s.left.yaw : centerYaw - 0.12;
     const rightYaw = s.right && Number.isFinite(s.right.yaw) ? s.right.yaw : centerYaw + 0.12;
-    const upPitch = s.up && Number.isFinite(s.up.pitch) ? s.up.pitch : centerPitch - 0.08;
-    const downPitch = s.down && Number.isFinite(s.down.pitch) ? s.down.pitch : centerPitch + 0.08;
+    const upPitch = s.up && Number.isFinite(s.up.pitch) ? s.up.pitch : centerPitch + 0.08;
+    const downPitch = s.down && Number.isFinite(s.down.pitch) ? s.down.pitch : centerPitch - 0.08;
 
     const leftDelta = leftYaw - centerYaw;
     const rightDelta = rightYaw - centerYaw;
@@ -36,15 +101,42 @@
     const downDelta = downPitch - centerPitch;
     const pitchSign = upDelta - downDelta >= 0 ? 1 : -1;
 
+    const signedLeft = -leftDelta * yawSign;
+    const signedRight = rightDelta * yawSign;
+    const signedUp = upDelta * pitchSign;
+    const signedDown = -downDelta * pitchSign;
+
+    const leftSpan = clamp(
+      signedLeft >= 0.025 ? signedLeft : signedRight >= 0.025 ? signedRight : Math.abs(leftDelta),
+      0.025,
+      1.5
+    );
+    const rightSpan = clamp(
+      signedRight >= 0.025 ? signedRight : signedLeft >= 0.025 ? signedLeft : Math.abs(rightDelta),
+      0.025,
+      1.5
+    );
+    const upSpan = clamp(
+      signedUp >= 0.025 ? signedUp : signedDown >= 0.025 ? signedDown : Math.abs(upDelta),
+      0.025,
+      1.5
+    );
+    const downSpan = clamp(
+      signedDown >= 0.025 ? signedDown : signedUp >= 0.025 ? signedUp : Math.abs(downDelta),
+      0.025,
+      1.5
+    );
+
     return {
+      version: 2,
       centerYaw,
       centerPitch,
       yawSign,
-      leftSpan: clamp(Math.abs(leftDelta), 0.025, 1.5),
-      rightSpan: clamp(Math.abs(rightDelta), 0.025, 1.5),
+      leftSpan,
+      rightSpan,
       pitchSign,
-      upSpan: clamp(Math.abs(upDelta), 0.025, 1.5),
-      downSpan: clamp(Math.abs(downDelta), 0.025, 1.5),
+      upSpan,
+      downSpan,
       calibratedAt: Date.now()
     };
   }
@@ -224,6 +316,7 @@
 
   const api = {
     clamp,
+    estimateHeadPoseFromLandmarks,
     computeCalibrationProfile,
     applyHeadTrackingFilter,
     computeOrbitTarget,
